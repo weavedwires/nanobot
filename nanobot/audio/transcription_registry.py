@@ -44,6 +44,11 @@ class TranscriptionProviderSpec:
 
 TRANSCRIPTION_PROVIDERS: tuple[TranscriptionProviderSpec, ...] = (
     TranscriptionProviderSpec(
+        name="native",
+        default_model="",
+        adapter="nanobot.providers.transcription:NativeAudioTranscriptionProvider",
+    ),
+    TranscriptionProviderSpec(
         name="groq",
         default_model="whisper-large-v3",
         adapter="nanobot.providers.transcription:GroqTranscriptionProvider",

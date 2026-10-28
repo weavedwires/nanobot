@@ -8,7 +8,8 @@ from zipfile import BadZipFile, ZipFile
 
 from loguru import logger
 
-from nanobot.utils.helpers import detect_image_mime
+from nanobot.audio.native import is_native_audio_file
+from nanobot.utils.helpers import detect_image_mime, is_native_image_mime
 
 _MAX_TEXT_LENGTH = 200_000
 _MAX_EXTRACT_FILE_SIZE = 50 * 1024 * 1024
@@ -662,10 +663,14 @@ def _is_text_extension(ext: str) -> bool:
 
 
 def is_image_file(path: str) -> bool:
-    """Check whether *path* looks like an image file.
+    """Check whether *path* can be inlined as a native image attachment.
 
     Uses magic-byte detection (reads first 16 bytes) with a ``mimetypes``
-    extension-based fallback.
+    extension-based fallback, then requires a provider-supported MIME
+    (:data:`~nanobot.utils.helpers.NATIVE_IMAGE_MIMES`). Formats such as
+    ``.svg`` are excluded on purpose: they would be sent as image blocks and
+    make some gateways reject the whole request with HTTP 400. They are routed
+    to the on-demand ``[Attachment: path]`` reference instead.
     """
     p = Path(path)
     mime: str | None = None
@@ -677,7 +682,7 @@ def is_image_file(path: str) -> bool:
             mime = None
     if not mime:
         mime = mimetypes.guess_type(path)[0]
-    return bool(mime and mime.startswith("image/"))
+    return is_native_image_mime(mime)
 
 
 def _canonical_local_media_path(path: str) -> str:
@@ -712,3 +717,32 @@ def reference_non_image_attachments(
         suffix = "\n".join(attachment_refs)
         content = f"{content}\n\n{suffix}" if content else suffix
     return content, image_paths
+
+
+def split_media_attachments(
+    content: str,
+    media: list[str],
+    *,
+    native_audio: bool,
+) -> tuple[str, list[str], list[str]]:
+    """Split inbound media into native images, native audio and references.
+
+    Image paths are always preserved for vision-block construction. Audio paths
+    are preserved only when the caller wants them attached natively; otherwise
+    they become ``[Attachment: path]`` references like any other file.
+    """
+    image_paths: list[str] = []
+    audio_paths: list[str] = []
+    attachment_refs: list[str] = []
+    for path in media:
+        path = _canonical_local_media_path(path)
+        if is_image_file(path):
+            image_paths.append(path)
+        elif native_audio and is_native_audio_file(path):
+            audio_paths.append(path)
+        else:
+            attachment_refs.append(f"[Attachment: {path}]")
+    if attachment_refs:
+        suffix = "\n".join(attachment_refs)
+        content = f"{content}\n\n{suffix}" if content else suffix
+    return content, image_paths, audio_paths

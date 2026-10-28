@@ -28,6 +28,8 @@ from nanobot.utils.media_decode import FileSizeExceeded, save_base64_data_url
 
 TranscriptionProviderName = str
 
+NATIVE_PROVIDER: TranscriptionProviderName = "native"
+
 _DEFAULT_PROVIDER: TranscriptionProviderName = "groq"
 _MAX_AUDIO_BYTES_FALLBACK = 25 * 1024 * 1024
 _AUDIO_MIME_ALLOWED: frozenset[str] = frozenset({
@@ -57,7 +59,12 @@ class EffectiveTranscriptionConfig:
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_key)
+        return self.is_native or bool(self.api_key)
+
+    @property
+    def is_native(self) -> bool:
+        """Whether audio is attached to the chat request instead of transcribed."""
+        return self.provider == NATIVE_PROVIDER
 
 
 class TranscriptionIngressError(Exception):
@@ -202,6 +209,11 @@ async def transcribe_audio_file(
 ) -> str:
     """Transcribe *file_path* using the already-resolved transcription config."""
     if not config.enabled or not config.configured:
+        return ""
+    if config.is_native:
+        # Native mode has no out-of-band step: the caller attaches the audio to
+        # the chat request itself (see ``nanobot.audio.native``).
+        logger.debug("transcription provider is 'native'; audio goes to the chat request")
         return ""
     spec = get_transcription_provider(config.provider)
     if spec is None:

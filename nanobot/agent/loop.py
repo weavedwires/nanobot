@@ -41,6 +41,8 @@ from nanobot.agent.turn_delivery import (
 )
 from nanobot.agent.turn_delivery import TurnRoute as TurnRoute
 from nanobot.agent.turn_hooks import AgentTurnHookSpec, build_agent_turn_hook
+from nanobot.audio.native import is_native_audio_file
+from nanobot.audio.transcription import resolve_transcription_config, transcribe_audio_file
 from nanobot.bus.events import (
     INBOUND_META_LOCAL_MEDIA,
     INBOUND_META_RUNTIME_CONTROL,
@@ -58,6 +60,7 @@ from nanobot.bus.outbound_events import (
 from nanobot.bus.queue import MessageBus
 from nanobot.command import CommandContext, CommandRouter, register_builtin_commands
 from nanobot.command.router import command_text
+from nanobot.config.loader import load_config
 from nanobot.config.network import NetworkConfig
 from nanobot.config.schema import AgentDefaults, ModelPresetConfig
 from nanobot.events import NO_EVENTS, AgentEvent, EventSink
@@ -101,6 +104,7 @@ from nanobot.session.recovery import (
     restore_pending_interruption,
     restore_runtime_checkpoint,
 )
+from nanobot.session.replay_time import annotate_user_message_times, annotate_user_turn
 from nanobot.session.sqlite_store import SessionConflictError
 from nanobot.session.state import SessionOperationQueueFullError
 from nanobot.session.summary import (
@@ -109,7 +113,7 @@ from nanobot.session.summary import (
 )
 from nanobot.triggers.local_turns import LocalTriggerTurnCoordinator
 from nanobot.utils.cancellation import task_is_cancelling
-from nanobot.utils.document import reference_non_image_attachments
+from nanobot.utils.document import split_media_attachments
 from nanobot.utils.helpers import image_placeholder_text
 from nanobot.utils.llm_runtime import LLMRuntime
 from nanobot.utils.progress_events import output_events
@@ -129,6 +133,16 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 _SUBAGENT_PROVIDER_TASK_META = "subagent_provider_task_id"
 _SUBAGENT_TERMINAL_WAIT_SECONDS = 300.0
+
+
+VOICE_UNSUPPORTED_MESSAGE = "This model isn't support voice mode"
+
+
+def _strip_voice_path(content: str, path: str) -> str:
+    """Replace a channel's voice breadcrumb with a pathless marker."""
+    for label in ("voice", "Voice", "Audio", "audio"):
+        content = content.replace(f"[{label}: {path}]", "[voice]")
+    return content.replace(path, "[voice]")
 
 
 def _prompt_scope_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
@@ -311,6 +325,7 @@ class AgentLoop:
         local_trigger_store: LocalTriggerStore | None = None,
         idle_compact_check_interval_seconds: int = 0,
         recovery_admission: RecoveryAdmission | None = None,
+        message_time_stamps: bool = False,
     ):
         from nanobot.config.schema import ToolsConfig
 
@@ -326,6 +341,7 @@ class AgentLoop:
             self.turn_delivery_factory = TurnDeliveryFactory(bus)
         self.runtime_event_publisher = self.turn_delivery_factory.runtime_event_publisher
         self.channels_config = channels_config
+        self.message_time_stamps = message_time_stamps
         self.restart_mode = restart_mode
         self._runtime_model_publisher = runtime_model_publisher
         self.workspace = workspace
@@ -394,6 +410,9 @@ class AgentLoop:
             resolve_prompt_context=PersistedPromptContextResolver(
                 workspace_scopes=self.workspace_scopes,
                 unified_session=unified_session,
+            ),
+            annotate_history=(
+                self._annotate_history_entries if message_time_stamps else None
             ),
         )
         self.subagents = SubagentManager(
@@ -509,6 +528,7 @@ class AgentLoop:
             channels_config=config.channels,
             timezone=defaults.timezone,
             unified_session=defaults.unified_session,
+            message_time_stamps=defaults.message_time_stamps,
             disabled_skills=defaults.disabled_skills,
             session_ttl_minutes=defaults.session_ttl_minutes,
             idle_compact_check_interval_seconds=defaults.idle_compact_check_interval_seconds,
@@ -695,6 +715,79 @@ class AgentLoop:
     def pending_local_trigger_ids_for_session(self, session_key: str) -> set[str]:
         return self._local_trigger_turns.pending_trigger_ids_for_session(session_key)
 
+    def _transcription_settings(self) -> Any:
+        """Resolved transcription config, or ``None`` when it cannot be read."""
+        try:
+            return resolve_transcription_config(load_config())
+        except Exception:
+            logger.exception("Could not resolve the transcription provider")
+            return None
+
+    def _native_audio_enabled(self) -> bool:
+        """Whether voice files travel to the model as native audio blocks."""
+        transcription = self._transcription_settings()
+        return bool(transcription and transcription.enabled and transcription.is_native)
+
+    async def _prepare_turn_media(
+        self,
+        content: str,
+        media: list[str] | None,
+    ) -> tuple[str, list[str] | None, list[str] | None]:
+        """Decide where a voice note goes before the model sees the turn.
+
+        With a transcription handler enabled the file never reaches the agent as
+        an attachment: it is either attached to the request natively or turned
+        into text. With the handler disabled the file stays an attachment.
+        """
+        if not media:
+            return content, None, None
+
+        transcription = self._transcription_settings()
+        native_audio = bool(transcription and transcription.enabled and transcription.is_native)
+        # Detect audio regardless of the mode: a voice note must never stay an
+        # attachment while a transcription handler is enabled.
+        content, image_paths, audio_paths = split_media_attachments(
+            content, media, native_audio=True
+        )
+        if not audio_paths:
+            return content, image_paths or None, None
+        if native_audio:
+            for path in audio_paths:
+                content = _strip_voice_path(content, path)
+            return content, image_paths or None, audio_paths
+        if transcription is None or not transcription.enabled or not transcription.configured:
+            # Handler disabled: the file stays an attachment, as before.
+            for path in audio_paths:
+                content = f"{content}\n\n[Attachment: {path}]" if content else f"[Attachment: {path}]"
+            return content, image_paths or None, None
+
+        transcripts: list[str] = []
+        for path in audio_paths:
+            text = (await transcribe_audio_file(path, transcription) or "").strip()
+            transcripts.append(text or "[voice: not recognized]")
+        for path, text in zip(audio_paths, transcripts, strict=True):
+            content = content.replace(path, text)
+        return content, image_paths or None, None
+
+    @staticmethod
+    def _declared_audio_support(runtime: LLMRuntime) -> bool:
+        """Whether the user declared that the current preset accepts audio."""
+        try:
+            presets = preset_helpers.configured_model_presets(load_config())
+        except Exception:
+            logger.exception("Could not read model presets")
+            return False
+        preset = presets.get(runtime.model_preset or "")
+        return bool(preset and preset.supports_audio)
+
+    def _voice_requires_unsupported_model(self, ctx: TurnContext, runtime: LLMRuntime) -> bool:
+        """Whether this turn carries native audio for a model declared deaf."""
+        if ctx.kind is not TurnKind.USER or not ctx.msg.media:
+            return False
+        if not self._native_audio_enabled() or self._declared_audio_support(runtime):
+            return False
+        return any(is_native_audio_file(path) for path in ctx.msg.media)
+
     @staticmethod
     def _input_history_extra(msg: InboundMessage) -> dict[str, Any]:
         """Keep input admission separate from the run that eventually consumes it."""
@@ -750,13 +843,60 @@ class AgentLoop:
 
     def _build_transcript_input(self, ctx: TurnContext) -> TranscriptInput:
         assert ctx.session is not None
+        media = ctx.msg.media if ctx.kind is TurnKind.USER and ctx.msg.media else None
+        image_paths: list[str] | None = None
+        audio_paths: list[str] | None = None
+        if media:
+            _, images, audios = split_media_attachments(
+                ctx.msg.content, media, native_audio=self._native_audio_enabled()
+            )
+            image_paths = images or None
+            audio_paths = audios or None
         return TranscriptInput(
             history=ctx.history,
-            current_message=ctx.msg.content,
-            media=ctx.msg.media if ctx.kind is TurnKind.USER and ctx.msg.media else None,
+            current_message=self._annotated_current_message(ctx),
+            media=image_paths,
+            audio=audio_paths,
             session_summary=ctx.pending_summary,
             runtime_context_blocks=ctx.runtime_context_blocks,
         )
+
+    def _annotated_current_message(self, ctx: TurnContext) -> str:
+        """Stamp the fresh user turn with the time it will be persisted under.
+
+        Replay is annotated from the persisted ``timestamp``, so the fresh turn
+        has to carry the same prefix or the prompt prefix changes one turn after
+        it was sent, invalidating the provider's prompt cache.  The stamp is
+        taken from ``msg.timestamp`` — the value ``_input_history_extra`` writes
+        into the session row — and rendered in the agent timezone, exactly like
+        replayed history.
+        """
+        content = ctx.msg.content
+        if not self.message_time_stamps or ctx.kind is not TurnKind.USER:
+            return content
+        return annotate_user_turn(
+            content,
+            ctx.msg.timestamp.isoformat(),
+            self.context.timezone,
+        )
+
+    def _replay_history(self, session: Session, *, is_subagent: bool) -> list[dict[str, Any]]:
+        """Build replayed history with persisted turn times folded into user text."""
+        if not self.message_time_stamps:
+            return session.get_history(extend_to_user=is_subagent)
+        return annotate_user_message_times(
+            session.get_history(
+                extend_to_user=is_subagent,
+                expose_timestamps=True,
+            ),
+            timezone=self.context.timezone,
+        )
+
+    def _annotate_history_entries(
+        self, history: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Annotate an already-built replay list (memory archive prefix)."""
+        return annotate_user_message_times(history, timezone=self.context.timezone)
 
     async def _request_context_for_turn(self, ctx: TurnContext) -> RequestContext:
         assert ctx.session is not None
@@ -1081,17 +1221,14 @@ class AgentLoop:
                     break
 
             async def _to_user_message(pending_msg: InboundMessage) -> dict[str, Any]:
-                content = pending_msg.content
-                image_paths = pending_msg.media if pending_msg.media else None
-                if image_paths:
-                    content, image_paths = reference_non_image_attachments(
-                        content,
-                        image_paths,
-                    )
-                    image_paths = image_paths or None
+                content, image_paths, audio_paths = await self._prepare_turn_media(
+                    pending_msg.content,
+                    pending_msg.media if pending_msg.media else None,
+                )
                 user_content = self.context.build_user_content(
                     content,
                     image_paths=image_paths,
+                    audio_paths=audio_paths,
                 )
                 row: dict[str, Any] = {
                     "role": "user", "content": user_content,
@@ -2030,11 +2167,14 @@ class AgentLoop:
         msg = ctx.msg
 
         if ctx.kind is TurnKind.USER and msg.media:
-            new_content, image_paths = reference_non_image_attachments(
-                msg.content,
-                msg.media,
+            new_content, image_paths, audio_paths = await self._prepare_turn_media(
+                msg.content, msg.media
             )
-            ctx.msg = dataclasses.replace(msg, content=new_content, media=image_paths)
+            ctx.msg = dataclasses.replace(
+                msg,
+                content=new_content,
+                media=[*(image_paths or []), *(audio_paths or [])],
+            )
             msg = ctx.msg
 
         if ctx.session is None:
@@ -2174,7 +2314,7 @@ class AgentLoop:
         is_subagent = ctx.kind is TurnKind.SYSTEM and ctx.msg.sender_id == "subagent"
 
         ctx.history = await self.runner.prepare_prompt(
-            session.get_history, extend_to_user=is_subagent,
+            self._replay_history, session, is_subagent=is_subagent,
         )
         stored_state = session.provider_state
         subagent_followup_persisted = False
@@ -2206,9 +2346,14 @@ class AgentLoop:
             stored_state,
             runtime.model,
         ):
-            current_provider_message = self.context.build_current_message(
+            resume_content, resume_images, resume_audio = await self._prepare_turn_media(
                 ctx.msg.content,
-                media=ctx.msg.media if ctx.kind is TurnKind.USER and ctx.msg.media else None,
+                ctx.msg.media if ctx.kind is TurnKind.USER and ctx.msg.media else None,
+            )
+            current_provider_message = self.context.build_current_message(
+                resume_content,
+                media=resume_images,
+                audio=resume_audio,
                 runtime_context_blocks=ctx.runtime_context_blocks,
             )
             task_id = ctx.msg.metadata.get("subagent_task_id") if is_subagent else None
@@ -2266,6 +2411,16 @@ class AgentLoop:
 
     async def _run_turn(self, ctx: TurnContext) -> None:
         runtime = ctx.require_runtime()
+        if self._voice_requires_unsupported_model(ctx, runtime):
+            # The user declares audio support on the preset; without it the turn
+            # ends before any model call instead of burning an inference.
+            logger.warning(
+                "Native audio on a preset without supportsAudio ({}); answering without a model call",
+                runtime.model_preset or runtime.model,
+            )
+            ctx.final_content = VOICE_UNSUPPORTED_MESSAGE
+            ctx.stop_reason = "voice_unsupported"
+            return
         if ctx.visible_run_started_at is None:
             ctx.visible_run_started_at = time.time()
         await ctx.delivery.running(started_at=ctx.visible_run_started_at)

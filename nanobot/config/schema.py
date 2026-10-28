@@ -154,6 +154,9 @@ class ModelPresetConfig(RequestOverrides):
     temperature: float = 0.1
     reasoning_effort: str | None = None
     api: ModelAPIConfig | None = None
+    # Declared by the user, never probed: with ``transcription.provider: native``
+    # a voice note is only attached to the request when this is true.
+    supports_audio: bool = False
 
     def to_generation_settings(self) -> GenerationSettings:
         return GenerationSettings(
@@ -194,6 +197,11 @@ class AgentDefaults(Base):
     bot_name: str = "nanobot"
     bot_icon: str = "🐈"  # Short icon (emoji or text) shown next to the bot name in CLI; "" to omit
     unified_session: bool = False  # Share one session across all channels (single-user multi-device)
+    message_time_stamps: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("messageTimeStamps"),
+        serialization_alias="messageTimeStamps",
+    )  # Prefix replayed user turns with their persisted time (local patch; off by default so upstream tests keep the raw text)
     disabled_skills: list[str] = Field(default_factory=list)  # Skill names to exclude from loading (e.g. ["summarize", "skill-creator"])
     session_ttl_minutes: int = Field(
         default=15,

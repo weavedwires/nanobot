@@ -742,3 +742,28 @@ class StepFunTranscriptionProvider:
             provider_label="StepFun",
             language=self.language,
         )
+
+
+class NativeAudioTranscriptionProvider:
+    """Adapter placeholder for the ``native`` transcription provider.
+
+    Native mode has no transcription endpoint: the agent attaches the audio
+    bytes to the chat request as ``input_audio`` blocks, so no adapter call is
+    expected. Returning an empty string keeps an accidental call harmless.
+    """
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        api_base: str | None = None,
+        language: str | None = None,
+        model: str | None = None,
+    ):
+        del api_key, api_base, language, model
+
+    async def transcribe(self, file_path: str | Path) -> str:
+        logger.warning(
+            "Native audio provider asked to transcribe {}; audio belongs to the chat request",
+            file_path,
+        )
+        return ""

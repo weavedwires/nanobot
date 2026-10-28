@@ -10,6 +10,12 @@ from nanobot.agent.skills import SkillsLoader
 from nanobot.agent.tools import mcp as mcp_tools
 from nanobot.agent.tools import sessions as session_tools
 from nanobot.apps.cli import utils as cli_app_utils
+from nanobot.audio.native import (
+    NATIVE_AUDIO_MAX_BYTES,
+    build_audio_content_blocks,
+    detect_audio_mime,
+    is_native_audio_mime,
+)
 from nanobot.runtime_context import (
     RUNTIME_CONTEXT_MESSAGE_META,
     RuntimeContextBlock,
@@ -19,7 +25,12 @@ from nanobot.security.workspace_access import WorkspaceScopeResolver
 from nanobot.session.keys import last_channel_from_metadata
 from nanobot.session.manager import Session
 from nanobot.session.summary import SessionSummary
-from nanobot.utils.helpers import detect_image_mime, image_placeholder_text, load_bundled_template
+from nanobot.utils.helpers import (
+    detect_image_mime,
+    image_placeholder_text,
+    is_native_image_mime,
+    load_bundled_template,
+)
 from nanobot.utils.prompt_templates import render_template
 
 
@@ -60,6 +71,7 @@ class TranscriptInput:
     history: list[dict[str, Any]]
     current_message: str | None
     media: Sequence[str] | None = None
+    audio: Sequence[str] | None = None
     current_role: str = "user"
     session_summary: SessionSummary | None = None
     runtime_context_blocks: Sequence[RuntimeContextBlock] | None = None
@@ -285,6 +297,7 @@ class ContextBuilder:
             current = self.build_current_message(
                 transcript.current_message,
                 media=list(transcript.media) if transcript.media else None,
+                audio=list(transcript.audio) if transcript.audio else None,
                 current_role=transcript.current_role,
                 runtime_context_blocks=transcript.runtime_context_blocks,
             )
@@ -296,11 +309,14 @@ class ContextBuilder:
         current_message: str,
         *,
         media: list[str] | None = None,
+        audio: list[str] | None = None,
         current_role: str = "user",
         runtime_context_blocks: Sequence[RuntimeContextBlock] | None = None,
     ) -> dict[str, Any]:
         """Build only the fresh turn message without merging it into history."""
-        content = self.build_user_content(current_message, image_paths=media)
+        content = self.build_user_content(
+            current_message, image_paths=media, audio_paths=audio
+        )
         blocks: list[RuntimeContextBlock] = []
         if current_role == "user":
             blocks.extend(runtime_context_blocks or ())
@@ -319,13 +335,14 @@ class ContextBuilder:
         self,
         text: str,
         image_paths: list[str] | None,
+        audio_paths: list[str] | None = None,
     ) -> str | list[dict[str, Any]]:
-        """Build user message content from prefiltered image paths."""
-        if not image_paths:
+        """Build user message content from prefiltered image and audio paths."""
+        if not image_paths and not audio_paths:
             return text
 
         media_blocks: list[dict[str, Any]] = []
-        for path in image_paths:
+        for path in image_paths or ():
             p = Path(path)
             if not p.is_file():
                 continue
@@ -333,7 +350,9 @@ class ContextBuilder:
             # Re-detect from the bytes used for the request: the file may have
             # changed since attachment routing, and the data URL needs its MIME.
             mime = detect_image_mime(raw) or mimetypes.guess_type(path)[0]
-            if not mime or not mime.startswith("image/"):
+            # Only provider-supported raster formats: unsupported ones (svg, ...)
+            # make gateways reject the whole request.
+            if not is_native_image_mime(mime):
                 continue
             b64 = base64.b64encode(raw).decode()
             media_blocks.append({"type": "text", "text": image_placeholder_text(str(p))})
@@ -342,6 +361,16 @@ class ContextBuilder:
                 "image_url": {"url": f"data:{mime};base64,{b64}"},
                 "_meta": {"path": str(p)},
             })
+
+        for path in audio_paths or ():
+            p = Path(path)
+            if not p.is_file():
+                continue
+            raw = p.read_bytes()
+            mime = detect_audio_mime(raw) or mimetypes.guess_type(path)[0]
+            if not is_native_audio_mime(mime) or len(raw) > NATIVE_AUDIO_MAX_BYTES:
+                continue
+            media_blocks.extend(build_audio_content_blocks(raw, mime, str(p)))
 
         if not media_blocks:
             return text
