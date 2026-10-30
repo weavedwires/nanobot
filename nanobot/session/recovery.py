@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterable, Mapping
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Protocol, TypedDict, cast
 from uuid import uuid4
 
@@ -301,7 +301,7 @@ def restore_runtime_checkpoint(session: Session) -> bool:
         assistant_row = {}
     if assistant_row.get("role") == "assistant":
         row = dict(assistant_row)
-        row.setdefault("timestamp", datetime.now().isoformat())
+        row.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
         restored.append(row)
     for value in completed:
         if not isinstance(value, dict):
@@ -310,7 +310,7 @@ def restore_runtime_checkpoint(session: Session) -> bool:
         if tool_result.get("role") != "tool":
             continue
         row = dict(tool_result)
-        row.setdefault("timestamp", datetime.now().isoformat())
+        row.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
         restored.append(row)
     for value in pending:
         if not isinstance(value, dict):
@@ -332,7 +332,7 @@ def restore_runtime_checkpoint(session: Session) -> bool:
                 "tool_call_id": tool_call_id,
                 "name": name if isinstance(name, str) and name else "tool",
                 "content": "Error: Task interrupted before this tool finished.",
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "_recovery_interrupted": True,
             }
         )
@@ -399,7 +399,7 @@ def restore_pending_interruption(session: Session, *, superseded: bool = False) 
             {
                 "role": "assistant",
                 "content": content,
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "_recovery_interrupted": True,
             }
         )
@@ -421,7 +421,7 @@ def append_recovery_interruption(session: Session, *, superseded: bool = False) 
                 if superseded
                 else "Error: Task recovery was interrupted before completion."
             ),
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "_recovery_interrupted": True,
         }
     )

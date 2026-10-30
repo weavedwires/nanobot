@@ -68,7 +68,7 @@ def _make_provider_core(
     p = setup.provider_config
     spec = setup.spec
     backend = setup.backend
-    proxy = config.network.resolve_proxy(p.use_proxy) if p else None
+    proxy = config.network.resolve_provider_proxy(p)
 
     if backend == "openai_codex":
         from nanobot.providers.openai_codex_provider import OpenAICodexProvider
@@ -261,7 +261,7 @@ def _preset_provider_signature(
         preset.reasoning_effort,
         preset.context_window_tokens,
         preset.api.model_dump_json() if preset.api is not None else None,
-        config.network.resolve_proxy(provider_config.use_proxy) if provider_config else None,
+        config.network.resolve_provider_proxy(provider_config),
         provider_config.thinking_style if provider_config else None,
     )
 

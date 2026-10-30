@@ -23,12 +23,14 @@ class ControlledProvider(LLMProvider):
 
     async def chat(self, messages, **kwargs):
         content = messages[-1]["content"]
-        if content.startswith("new question"):
+        # The live turn arrives with the replay ``[Message Time: ...]`` prefix.
+        text = content.split("]\n", 1)[1] if content.startswith("[Message Time: ") else content
+        if text.startswith("new question"):
             self.turn_messages = messages
             self.turn_started.set()
             await self.release_turn.wait()
             return LLMResponse(content="new reply")
-        if content.startswith("other question"):
+        if text.startswith("other question"):
             return LLMResponse(content="other reply")
         self.summary_messages = messages
         self.summary_started.set()

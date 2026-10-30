@@ -256,6 +256,11 @@ class ProviderConfig(Base):
     extra_query: dict[str, str] | None = None  # Extra query params (e.g. api-version for Azure-style gateways)
     use_proxy: bool = False
     thinking_style: str | None = None
+    proxy: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )  # Explicit per-provider proxy URL; wins over the shared network proxy
+    thinking_style: str | None = None  # Thinking/reasoning style for custom providers
 
     # Valid values mirror the keys of _THINKING_STYLE_MAP in
     # nanobot/providers/openai_compat_provider.py. Kept duplicated here to

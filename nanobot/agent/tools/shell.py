@@ -27,6 +27,7 @@ from nanobot.agent.tools.exec_session import (
     ExecSessionManager,
     clamp_session_int,
     format_session_poll,
+    resolve_max_output_chars,
 )
 from nanobot.agent.tools.sandbox import wrap_command
 from nanobot.agent.tools.schema import (
@@ -138,14 +139,19 @@ def _exec_parameters(config: ExecToolConfig) -> dict[str, Any]:
             nullable=True,
         ),
         max_output_chars=IntegerSchema(
-            description="Session output limit in characters (default 10000, max 50000).",
-            minimum=1000,
+            description=(
+                "Session output limit in characters (default 10000, max 50000). "
+                "0 = unlimited: use only for deliberate full reads (e.g. dumping a "
+                "whole chat for summarization), never for unbounded logs like a "
+                "full journalctl."
+            ),
+            minimum=0,
             maximum=MAX_OUTPUT_CHARS,
             nullable=True,
         ),
         max_output_tokens=IntegerSchema(
-            description="Compatibility alias for max_output_chars.",
-            minimum=1000,
+            description="Compatibility alias for max_output_chars (0 = unlimited).",
+            minimum=0,
             maximum=MAX_OUTPUT_CHARS,
             nullable=True,
         ),
@@ -348,11 +354,9 @@ class ExecTool(Tool):
                 idle_timeout=self._exec_config.idle_timeout,
                 idle_action=self._exec_config.idle_action,
                 owner_session_key=current_request_session_key(),
-                max_output_chars=clamp_session_int(
+                max_output_chars=resolve_max_output_chars(
                     max_output_chars,
                     DEFAULT_MAX_OUTPUT_CHARS,
-                    1000,
-                    MAX_OUTPUT_CHARS,
                 ),
             )
             result = format_session_poll(session_id, poll)

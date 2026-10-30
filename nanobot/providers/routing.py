@@ -130,7 +130,7 @@ def resolve_provider_route(
         )
 
     if provider_config:
-        config.network.resolve_proxy(provider_config.use_proxy)
+        config.network.resolve_provider_proxy(provider_config)
 
     if backend == "azure_openai":
         if not provider_config or not provider_config.api_base:
@@ -178,7 +178,7 @@ def resolve_automatic_model_api(
         from nanobot.providers.github_copilot_provider import cached_github_copilot_model_api
 
         api = cached_github_copilot_model_api(
-            setup.model, config.network.resolve_proxy(provider_config.use_proxy) if provider_config else None,
+            setup.model, config.network.resolve_provider_proxy(provider_config),
         )
         if api is not None:
             return setup.provider_name, api.preferred_api

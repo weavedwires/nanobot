@@ -336,6 +336,38 @@ def detect_image_mime(data: bytes) -> str | None:
     return None
 
 
+#: Image MIME types that providers accept as native (multimodal) input.
+#:
+#: Gateways reject unsupported formats for the *whole* request (observed against
+#: opencode.ai/zen/go: ``invalid_request_error .messages[0]: You have uploaded an
+#: unsupported image. Please make sure your image is valid and has one of the
+#: following formats: webp, png, jpeg, and gif``). Because the image block stays
+#: in the transcript, one unsupported image makes every following request fail
+#: and forces the retry-without-images path (and a vision-less turn) each time.
+#: Vector formats such as ``image/svg+xml`` are text and must be read as text;
+#: ``image/bmp`` / ``image/tiff`` are raster and accepted upstream.
+NATIVE_IMAGE_MIMES = frozenset({
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+})
+
+
+def is_native_image_mime(mime: str | None) -> bool:
+    """Whether *mime* can be attached as a native image block.
+
+    MIME parameters (``;charset=``) are ignored. Anything outside
+    :data:`NATIVE_IMAGE_MIMES` — including ``image/svg+xml`` and exotic raster
+    formats — must not be inlined, or providers may reject the request.
+    """
+    if not mime:
+        return False
+    return mime.split(";", 1)[0].strip().lower() in NATIVE_IMAGE_MIMES
+
+
 def build_image_content_blocks(
     raw: bytes, mime: str, path: str, label: str
 ) -> list[dict[str, Any]]:

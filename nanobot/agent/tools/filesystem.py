@@ -20,7 +20,11 @@ from nanobot.agent.tools.schema import (
 )
 from nanobot.security.workspace_access import current_tool_workspace
 from nanobot.utils.file_edit_events import FileDiff, FileEditResult, display_file_edit_path
-from nanobot.utils.helpers import build_image_content_blocks, detect_image_mime
+from nanobot.utils.helpers import (
+    build_image_content_blocks,
+    detect_image_mime,
+    is_native_image_mime,
+)
 
 
 class _FsTool(Tool):
@@ -275,6 +279,24 @@ class ReadFileTool(_FsTool):
     def read_only(self) -> bool:
         return True
 
+    @staticmethod
+    def _unsupported_image_message(path: str, mime: str) -> str:
+        """Explain why a binary image is not inlined as a native vision block.
+
+        Non-raster formats (SVG) and exotic formats are deliberately not sent as
+        image blocks: providers reject unsupported images for the whole request
+        (HTTP 400), and the block would stay in the transcript, breaking every
+        later turn. Text-based formats such as SVG never reach this path — they
+        are returned as text.
+        """
+        return (
+            f"(Image not attached for native viewing: {path} is {mime}, an "
+            "unsupported format for image input. Supported: png, jpeg, gif, "
+            "webp, bmp, tiff.) Convert it to PNG first — e.g. "
+            "`soffice --headless --convert-to png <file>` — then read the PNG. "
+            "SVG is text and can be parsed directly."
+        )
+
     async def execute(
         self,
         path: str | None = None,
@@ -321,8 +343,10 @@ class ReadFileTool(_FsTool):
                 return f"(Empty file: {path})"
 
             mime = detect_image_mime(raw) or mimetypes.guess_type(path)[0]
-            if mime and mime.startswith("image/"):
+            if is_native_image_mime(mime):
                 return build_image_content_blocks(raw, mime, str(fp), f"(Image file: {path})")
+            # Other image-like formats (svg, ico, ...) fall through: text formats
+            # are read as text, binaries end in the unsupported-image hint below.
 
             content_hash = hashlib.sha256(raw).hexdigest()
             if not force and self._file_states.is_unchanged(
@@ -344,13 +368,15 @@ class ReadFileTool(_FsTool):
                         text_content = raw.decode("latin-1")
                     else:
                         mime = detect_image_mime(raw) or mimetypes.guess_type(path)[0]
-                        if mime and mime.startswith("image/"):
+                        if is_native_image_mime(mime):
                             return build_image_content_blocks(
                                 raw,
                                 mime,
                                 str(fp),
                                 f"(Image file: {path})",
                             )
+                        if mime and mime.startswith("image/"):
+                            return self._unsupported_image_message(path, mime)
                         return ToolResult.error(
                             f"Error: Cannot read binary file {path} (MIME: {mime or 'unknown'}). "
                             "Only supported text files and images can be read."

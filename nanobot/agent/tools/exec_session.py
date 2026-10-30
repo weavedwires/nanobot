@@ -697,8 +697,20 @@ def clamp_session_int(value: int | None, default: int, minimum: int, maximum: in
     return min(max(value, minimum), maximum)
 
 
+def resolve_max_output_chars(value: int | None, default: int) -> int:
+    """Resolve the per-call exec output cap.
+
+    ``0`` means unlimited (returned as ``0``) so the model can deliberately pull
+    a large result in one shot. Any other value is clamped to
+    ``[1000, MAX_OUTPUT_CHARS]``.
+    """
+    if value == 0:
+        return 0
+    return clamp_session_int(value, default, 1000, MAX_OUTPUT_CHARS)
+
+
 def _truncate_output(output: str, max_output_chars: int) -> tuple[str, int]:
-    if len(output) <= max_output_chars:
+    if max_output_chars <= 0 or len(output) <= max_output_chars:
         return output, 0
     head_chars = max_output_chars // 2
     tail_chars = max_output_chars - head_chars

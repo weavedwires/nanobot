@@ -573,7 +573,7 @@ def _run_claimed_gateway(
         _migrate_cron_store(config)
 
     cron_store_path = config.workspace_path / "cron" / "jobs.json"
-    cron = CronService(cron_store_path, admission=bus.admission)
+    cron = CronService(cron_store_path, admission=bus.admission, default_timezone=config.agents.defaults.timezone)
     trigger_store = LocalTriggerStore(config.workspace_path)
 
     webui_route_policy = WebuiTurnRoutePolicy(session_manager)

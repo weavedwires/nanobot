@@ -722,11 +722,15 @@ class MemoryArchiver:
         build_messages: Callable[..., list[dict[str, Any]]],
         get_tool_definitions: Callable[[], list[dict[str, Any]]],
         resolve_prompt_context: Callable[[Session], tuple[str | None, Path | None]] | None = None,
+        annotate_history: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
     ) -> None:
         self.store = store
         self._build_messages = build_messages
         self._get_tool_definitions = get_tool_definitions
         self._resolve_prompt_context = resolve_prompt_context
+        # Keeps the archive request byte-identical to the live prompt prefix so
+        # provider prompt caching still applies (see ``archive_session``).
+        self._annotate_history = annotate_history
 
     def _raw_checkpoint(
         self,
@@ -992,12 +996,19 @@ class MemoryArchiver:
             messages=list(session.messages[:archive_end]),
             last_consolidated=session.last_archived,
         )
-        history = prefix.get_history(max_tokens=input_token_budget)
+        history = prefix.get_history(
+            max_tokens=input_token_budget,
+            expose_timestamps=self._annotate_history is not None,
+        )
         archive_history = Session(
             key=session.key,
             messages=messages,
         ).get_history()
-        if not archive_history or history[-len(archive_history):] != archive_history:
+        raw_tail = [
+            {key: value for key, value in message.items() if key != "timestamp"}
+            for message in history[-len(archive_history):]
+        ] if archive_history else []
+        if not archive_history or raw_tail != archive_history:
             logger.debug(
                 "Memory archive cannot replay the full chunk for {}; raw-dumping",
                 session.key,
@@ -1012,6 +1023,8 @@ class MemoryArchiver:
         workspace: Path | None = None
         if self._resolve_prompt_context is not None:
             channel, workspace = self._resolve_prompt_context(session)
+        if self._annotate_history is not None:
+            history = self._annotate_history(history)
         history_messages = self._build_messages(
             history=history,
             current_message=None,
@@ -1043,6 +1056,7 @@ class Consolidator:
         build_messages: Callable[..., list[dict[str, Any]]],
         get_tool_definitions: Callable[[], list[dict[str, Any]]],
         resolve_prompt_context: Callable[[Session], tuple[str | None, Path | None]] | None = None,
+        annotate_history: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
     ):
         self.store = store
         self.sessions = sessions
@@ -1053,6 +1067,7 @@ class Consolidator:
             build_messages=build_messages,
             get_tool_definitions=get_tool_definitions,
             resolve_prompt_context=resolve_prompt_context,
+            annotate_history=annotate_history,
         )
         self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
             weakref.WeakValueDictionary()

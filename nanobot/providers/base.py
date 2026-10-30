@@ -795,6 +795,28 @@ class LLMProvider(ABC):
         err = (content or "").lower()
         return any(marker in err for marker in cls._TRANSIENT_ERROR_MARKERS)
 
+    @staticmethod
+    def _error_log_summary(response: LLMResponse, limit: int = 300) -> str:
+        """Compact one-line description of a provider error for logs.
+
+        Carries the HTTP status plus the upstream message. Without it a 4xx from a
+        gateway is logged as an opaque "LLM error" and the real reason (e.g. an
+        unsupported image) never reaches the journal or the operator.
+        """
+        parts: list[str] = []
+        if response.error_status_code is not None:
+            parts.append(f"status={response.error_status_code}")
+        if response.error_type:
+            parts.append(f"type={response.error_type}")
+        if response.error_code:
+            parts.append(f"code={response.error_code}")
+        if response.error_kind:
+            parts.append(f"kind={response.error_kind}")
+        message = " ".join((response.content or "").split())
+        if message:
+            parts.append(f"message={message[:limit]}")
+        return " ".join(parts) or "unknown error"
+
     @classmethod
     def is_transient_response(cls, response: LLMResponse) -> bool:
         """Prefer structured error metadata, fallback to text markers for legacy providers."""
@@ -1669,7 +1691,7 @@ class LLMProvider(ABC):
                 attempt,
                 "+" if persistent and attempt > len(delays) else f"/{len(delays)}",
                 int(round(delay)),
-                (response.content or "")[:120].lower(),
+                self._error_log_summary(response),
             )
             await self._sleep_with_heartbeat(
                 delay,
@@ -1690,7 +1712,7 @@ class LLMProvider(ABC):
             logger.warning(
                 "Stopping persistent retry after {} identical transient errors: {}",
                 identical_error_count,
-                (response.content or "")[:120].lower(),
+                self._error_log_summary(response),
             )
             exhausted_message = (
                 f"Persistent retry stopped after {identical_error_count} identical errors."
@@ -1699,7 +1721,7 @@ class LLMProvider(ABC):
             logger.warning(
                 "LLM request failed after {} attempts, giving up: {}",
                 attempt,
-                (response.content or "")[:120].lower(),
+                self._error_log_summary(response),
             )
             exhausted_message = f"Model request failed after {attempt} attempts, giving up."
         if on_retry_exhausted:
@@ -1741,7 +1763,10 @@ class LLMProvider(ABC):
                 )
         if stripped is None and stripped_context is None:
             return response
-        logger.warning("Non-transient LLM error with image content, retrying without images")
+        logger.warning(
+            "Non-transient LLM error with image content, retrying without images: {}",
+            self._error_log_summary(response),
+        )
         retry_kw = dict(kw)
         if stripped is not None:
             retry_kw["messages"] = stripped

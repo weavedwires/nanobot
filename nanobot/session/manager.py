@@ -4,7 +4,7 @@ import asyncio
 import re
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, TypedDict, TypeVar, cast
 from uuid import uuid4
@@ -181,7 +181,7 @@ class Session:
         msg = {
             "role": role,
             "content": content,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             **kwargs
         }
         self.messages.append(msg)
@@ -200,7 +200,7 @@ class Session:
             "role": "user",
             "content": SUMMARY_CONTINUATION_TEXT,
             HIDDEN_HISTORY_META: True,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
         self.metadata["_last_summary"] = {
             "text": summary,
@@ -215,6 +215,7 @@ class Session:
         max_tokens: int = 0,
         extend_to_user: bool = False,
         include_runtime_context: bool = True,
+        expose_timestamps: bool = False,
     ) -> list[dict[str, Any]]:
         """Return recent replayable messages for LLM input.
 
@@ -222,6 +223,11 @@ class Session:
         summary and resumes replay after its hidden boundary marker. The marker
         is not a user request and must not resume an old task on the next turn.
         A positive ``max_messages`` applies an additional caller-owned count limit.
+
+        ``expose_timestamps`` keeps each persisted ``timestamp`` on the emitted
+        entry so the inference path can annotate replay content before sending
+        it to the model. Internal consumers leave it off and see the unchanged
+        output.
         """
         replayable = self.messages[self.last_archived:]
         if max_messages <= 0:
@@ -306,6 +312,10 @@ class Session:
             for key in ("tool_calls", "tool_call_id", "name", "reasoning_content", "thinking_blocks"):
                 if key in message:
                     entry[key] = message[key]
+            if expose_timestamps and not is_hidden_history_message(message):
+                timestamp = message.get("timestamp")
+                if isinstance(timestamp, str) and timestamp:
+                    entry["timestamp"] = timestamp
             out.append(entry)
 
         if max_tokens > 0 and out:

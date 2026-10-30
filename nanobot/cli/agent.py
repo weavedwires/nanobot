@@ -173,7 +173,10 @@ def _run_classic(runtime_config: Config, *, message: str | None, session_id: str
         _migrate_cron_store(runtime_config)
 
     cron_store_path = runtime_config.workspace_path / "cron" / "jobs.json"
-    cron = CronService(cron_store_path)
+    cron = CronService(
+        cron_store_path,
+        default_timezone=runtime_config.agents.defaults.timezone,
+    )
     tools = ToolRegistry()
     register_image_generation_tool(runtime_config, tools, workspace=runtime_config.workspace_path)
     mcp_provider = MCPProvider.from_config(runtime_config, tools)

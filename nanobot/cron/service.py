@@ -40,7 +40,31 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _compute_next_run(schedule: CronSchedule, now_ms: int) -> int | None:
+def _fallback_zone(default_timezone: str | None):
+    """Zone for schedules without an explicit ``tz``: config timezone, else host.
+
+    The config timezone wins so a cron expression always means the agent's zone,
+    even when the host clock runs somewhere else.
+    """
+    if default_timezone:
+        try:
+            from zoneinfo import ZoneInfo
+
+            return ZoneInfo(default_timezone)
+        except Exception:
+            logger.warning(
+                "Cron: unknown default timezone {!r}; falling back to host zone",
+                default_timezone,
+            )
+    return datetime.now().astimezone().tzinfo
+
+
+def _compute_next_run(
+    schedule: CronSchedule,
+    now_ms: int,
+    default_timezone: str | None = None,
+) -> int | None:
+    """Compute next run time in ms."""
     if schedule.kind == "at":
         return schedule.at_ms if schedule.at_ms and schedule.at_ms > now_ms else None
 
@@ -56,7 +80,7 @@ def _compute_next_run(schedule: CronSchedule, now_ms: int) -> int | None:
             from croniter import croniter
             # Use caller-provided reference time for deterministic scheduling
             base_time = now_ms / 1000
-            tz = ZoneInfo(schedule.tz) if schedule.tz else datetime.now().astimezone().tzinfo
+            tz = ZoneInfo(schedule.tz) if schedule.tz else _fallback_zone(default_timezone)
             base_dt = datetime.fromtimestamp(base_time, tz=tz)
             cron = croniter(schedule.expr, base_dt)
             next_dt = cron.get_next(datetime)
@@ -67,7 +91,12 @@ def _compute_next_run(schedule: CronSchedule, now_ms: int) -> int | None:
     return None
 
 
-def _resume_next_run(schedule: CronSchedule, persisted_ms: int | None, now_ms: int) -> int | None:
+def _resume_next_run(
+    schedule: CronSchedule,
+    persisted_ms: int | None,
+    now_ms: int,
+    default_timezone: str | None = None,
+) -> int | None:
     """Return the next run for a reloaded job, keeping a pending interval run.
 
     ``every`` schedules are relative to the previous run, so recomputing them
@@ -84,7 +113,7 @@ def _resume_next_run(schedule: CronSchedule, persisted_ms: int | None, now_ms: i
         and now_ms < persisted_ms <= now_ms + schedule.every_ms
     ):
         return persisted_ms
-    return _compute_next_run(schedule, now_ms)
+    return _compute_next_run(schedule, now_ms, default_timezone)
 
 
 def _validate_schedule_for_add(schedule: CronSchedule) -> None:
@@ -199,6 +228,7 @@ class CronService:
         max_sleep_ms: int = 300_000,
         *,
         admission: RuntimeAdmission | None = None,
+        default_timezone: str | None = None,
     ):
         self.admission = admission if admission is not None else RuntimeAdmission()
         self.store_path = store_path
@@ -212,6 +242,8 @@ class CronService:
         self._active_executions = 0
         self._store_dirty = False
         self.max_sleep_ms = max_sleep_ms
+        # Zone for cron expressions that carry no explicit ``tz`` (config timezone).
+        self.default_timezone = default_timezone
 
     def _should_persist_store(self) -> bool:
         return self._running or self._active_executions > 0
@@ -494,7 +526,7 @@ class CronService:
                 continue
             if job.enabled:
                 job.state.next_run_at_ms = _resume_next_run(
-                    job.schedule, job.state.next_run_at_ms, now
+                    job.schedule, job.state.next_run_at_ms, now, self.default_timezone
                 )
 
     def _get_next_wake_ms(self) -> int | None:
@@ -646,7 +678,8 @@ class CronService:
                 job.enabled = False
                 job.state.next_run_at_ms = None
         else:
-            job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms())
+            # Compute next run
+            job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms(), self.default_timezone)
 
     def _append_action(
         self,
@@ -760,7 +793,7 @@ class CronService:
                 origin_chat_id=origin_chat_id,
                 origin_metadata=origin_metadata or {},
             ),
-            state=CronJobState(next_run_at_ms=_compute_next_run(schedule, now)),
+            state=CronJobState(next_run_at_ms=_compute_next_run(schedule, now, self.default_timezone)),
             created_at_ms=now,
             updated_at_ms=now,
             delete_after_run=delete_after_run,
@@ -788,7 +821,7 @@ class CronService:
             if existing is not None and existing.enabled and existing.schedule == job.schedule
             else None
         )
-        job.state = CronJobState(next_run_at_ms=_resume_next_run(job.schedule, persisted_ms, now))
+        job.state = CronJobState(next_run_at_ms=_resume_next_run(job.schedule, persisted_ms, now, self.default_timezone))
         job.created_at_ms = now
         job.updated_at_ms = now
         store.jobs = [j for j in store.jobs if j.id != job.id]
@@ -844,7 +877,7 @@ class CronService:
                 job.updated_at_ms = _now_ms()
                 self._enforce_agent_binding(job)
                 if job.enabled:
-                    job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms())
+                    job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms(), self.default_timezone)
                 else:
                     job.state.next_run_at_ms = None
                 if self._should_persist_store():
@@ -904,7 +937,7 @@ class CronService:
         if not job.enabled:
             job.state.next_run_at_ms = None
         elif schedule_changed:
-            job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms())
+            job.state.next_run_at_ms = _compute_next_run(job.schedule, _now_ms(), self.default_timezone)
 
         if self._should_persist_store():
             self._save_store()

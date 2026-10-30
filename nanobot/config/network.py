@@ -66,3 +66,13 @@ class NetworkConfig(Base):
         if not proxy:
             raise ValueError("Configure the shared proxy in Advanced before enabling it")
         return proxy
+
+    def resolve_provider_proxy(self, provider_config: object | None) -> str | None:
+        """Resolve a provider proxy: an explicit per-provider URL beats the shared one."""
+        if provider_config is None:
+            return None
+        explicit = getattr(provider_config, "proxy", None)
+        if explicit:
+            return self.normalize_proxy(explicit)
+        return self.resolve_proxy(provider_config.use_proxy)
+
