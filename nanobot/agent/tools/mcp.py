@@ -1349,6 +1349,30 @@ class MCPProvider:
     def connected_server_names(self) -> set[str]:
         return set(self._connections)
 
+    def server_config(self, server_name: str) -> MCPServerConfig | None:
+        """Return the configured server definition, including plugin-provided ones."""
+        return self._servers.get(server_name)
+
+    def tools_for_servers(self, server_names: Iterable[str]) -> dict[str, list[Tool]]:
+        """Group the live tool wrappers of the given servers, preserving registration order.
+
+        Wrappers are returned as-is so a second registry can share one connection.
+        A server that is configured but not currently connected yields an empty list.
+        """
+        wanted = [name for name in dict.fromkeys(server_names) if name in self._servers]
+        grouped: dict[str, list[Tool]] = {name: [] for name in wanted}
+        if not wanted:
+            return grouped
+        for tool_name in self._registry.tool_names:
+            tool = self._registry.get(tool_name)
+            if tool is None:
+                continue
+            for name in wanted:
+                if _tool_belongs_to_server(tool, tool_name, name):
+                    grouped[name].append(tool)
+                    break
+        return grouped
+
     def runtime_status(self) -> dict[str, MCPRuntimeStatus]:
         """Return the latest connection-attempt result for configured servers."""
         return {

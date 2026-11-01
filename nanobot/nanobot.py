@@ -136,6 +136,7 @@ class Nanobot:
             config,
             hook_factories=[create_file_edit_activity_hook],
             tool_registry=tools,
+            mcp_provider=mcp_provider,
         )
         return cls(loop, config=config, mcp_provider=mcp_provider)
 

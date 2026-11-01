@@ -5,7 +5,7 @@ import json
 import time
 import uuid
 import warnings
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -54,6 +54,7 @@ from nanobot.utils.prompt_templates import render_template
 
 if TYPE_CHECKING:
     from nanobot.agent.memory import Consolidator
+    from nanobot.agent.tools.mcp import MCPProvider
 
 
 class _SubagentOrigin(TypedDict):
@@ -103,6 +104,12 @@ class _SubagentTask:
     outcome: _SubagentOutcome | None = None
     exec_manager: ExecSessionManager = field(default_factory=ExecSessionManager)
     cleanup_task: asyncio.Task[int] | None = None
+    # MCP capabilities granted to this task; connections opened here are task-owned.
+    mcp_shared: list[str] = field(default_factory=list)
+    mcp_fresh: list[str] = field(default_factory=list)
+    mcp_adhoc: list[dict[str, Any]] = field(default_factory=list)
+    mcp_connections: dict[str, Any] = field(default_factory=dict)
+    mcp_granted: list[str] = field(default_factory=list)
 
     def raise_if_stopping(self) -> None:
         if self.outcome is not None:
@@ -221,6 +228,7 @@ class SubagentManager:
         consolidator: Consolidator,
         network_config: NetworkConfig | None = None,
         session_manager: SessionManager | None = None,
+        mcp_provider: MCPProvider | None = None,
     ):
         if cast(object, consolidator) is None:
             raise TypeError("SubagentManager requires a consolidator")
@@ -277,6 +285,7 @@ class SubagentManager:
         self._close_task: asyncio.Task[int] | None = None
         self._admitting = 0
         self.sessions = SubagentSessions(session_manager) if session_manager is not None else None
+        self.mcp_provider = mcp_provider
 
     MAX_ACTIVE = 128
     MAX_TERMINAL = 128
@@ -313,9 +322,23 @@ class SubagentManager:
         if retry and cleanup is not None and cleanup.done():
             record.cleanup_task = None
         if record.cleanup_task is None:
-            record.cleanup_task = asyncio.create_task(record.exec_manager.close_all())
+            record.cleanup_task = asyncio.create_task(self._cleanup_resources(record))
             record.cleanup_task.add_done_callback(partial(self._cleanup_done, record))
         return record.cleanup_task
+
+    async def _cleanup_resources(self, record: _SubagentTask) -> int:
+        """Release task-owned processes and MCP connections."""
+        closed = 0
+        try:
+            closed = await record.exec_manager.close_all()
+        finally:
+            connections = dict(record.mcp_connections)
+            record.mcp_connections.clear()
+            if connections:
+                from nanobot.agent.tools.mcp import _close_mcp_connections
+
+                await _close_mcp_connections(connections)
+        return closed
 
     def _cleanup_done(self, record: _SubagentTask, task: asyncio.Task[int]) -> None:
         if not task.cancelled() and task.exception() is None:
@@ -537,12 +560,75 @@ class SubagentManager:
         ToolLoader().load(ctx, registry, scope="subagent")
         return registry
 
+    async def _attach_mcp(self, record: _SubagentTask, registry: ToolRegistry) -> None:
+        """Grant this task the MCP capabilities its creator selected.
+
+        ``mcp_shared`` reuses the parent's live connections (required for servers
+        that cannot run twice, e.g. a single-account chat client); ``mcp_fresh``
+        and ``mcp_adhoc`` open task-owned connections that are closed at cleanup.
+        """
+        status = record.status
+        granted: list[str] = []
+        provider = self.mcp_provider
+        if record.mcp_shared:
+            if provider is None:
+                status.mcp_error.append("shared: MCP provider unavailable")
+            else:
+                grouped = provider.tools_for_servers(record.mcp_shared)
+                for name in record.mcp_shared:
+                    tools = grouped.get(name, [])
+                    if not tools:
+                        status.mcp_error.append(f"{name}: not configured or not connected")
+                        continue
+                    for tool in tools:
+                        registry.register(tool)
+                    granted.append(name)
+        fresh_configs: dict[str, Any] = {}
+        for name in record.mcp_fresh:
+            if provider is None:
+                status.mcp_error.append("fresh: MCP provider unavailable")
+                break
+            cfg = provider.server_config(name)
+            if cfg is None:
+                status.mcp_error.append(f"{name}: not configured")
+                continue
+            fresh_configs[name] = cfg
+        for payload in record.mcp_adhoc:
+            name = str(payload.get("name") or "")
+            try:
+                fresh_configs[name] = _ad_hoc_server_config(name, payload)
+            except ValueError as exc:
+                status.mcp_error.append(f"{name or '?'}: {exc}")
+        if fresh_configs:
+            from nanobot.agent.tools.mcp import connect_mcp_servers
+
+            connected = await connect_mcp_servers(
+                fresh_configs, registry, network=self.network_config,
+            )
+            record.mcp_connections.update(connected)
+            for name in fresh_configs:
+                if name in connected:
+                    granted.append(name)
+                else:
+                    status.mcp_error.append(f"{name}: connection failed")
+        record.mcp_granted = granted
+        status.mcp_granted = list(granted)
+        if granted or status.mcp_error:
+            await self._save_status(status)
+            logger.info(
+                "Subagent [{}] MCP granted={} errors={}",
+                status.task_id, granted, status.mcp_error,
+            )
+
     async def _create_task(
         self, task: str, label: str | None, origin_channel: str, origin_chat_id: str,
         session_key: str | None, origin_message_id: str | None,
         temperature: float | None, workspace_scope: WorkspaceScope | None,
         runtime: LLMRuntime | None, *, announce: bool, origin_turn_id: str | None,
         session_policy: SessionPolicy | None,
+        mcp_shared: Sequence[str] | None = None,
+        mcp_fresh: Sequence[str] | None = None,
+        mcp_adhoc: Sequence[Mapping[str, Any]] | None = None,
     ) -> _SubagentTask:
         self.bus.admission.check()
         if runtime is None:
@@ -552,6 +638,9 @@ class SubagentManager:
         # A failed cleanup owns admission even after its status has been evicted.
         if self._closed or len(self._tasks) + self._admitting >= self.MAX_ACTIVE:
             raise SubagentControlError("subagent manager is closed or at task capacity")
+        shared = [name for name in dict.fromkeys(mcp_shared or []) if name]
+        fresh = [name for name in dict.fromkeys(mcp_fresh or []) if name]
+        adhoc = [dict(payload) for payload in (mcp_adhoc or [])]
         owner = session_key or f"{origin_channel}:{origin_chat_id}"
         task_id = str(uuid.uuid4())
         status = SubagentStatus(
@@ -563,6 +652,11 @@ class SubagentManager:
             owner=owner,
             origin_message_id=origin_message_id,
             origin_turn_id=origin_turn_id,
+            mcp_requested={
+                "shared": list(shared),
+                "fresh": list(fresh),
+                "adhoc": [str(payload.get("name") or "") for payload in adhoc],
+            },
         )
         self._admitting += 1
         try:
@@ -597,6 +691,9 @@ class SubagentManager:
             origin_message_id=origin_message_id,
             workspace_scope=workspace_scope,
             announce=announce,
+            mcp_shared=shared,
+            mcp_fresh=fresh,
+            mcp_adhoc=adhoc,
         )
         self._tasks[task_id] = record
         self._publish_status(status)
@@ -621,13 +718,16 @@ class SubagentManager:
         runtime: LLMRuntime | None = None,
         origin_turn_id: str | None = None,
         session_policy: SessionPolicy | None = None,
+        mcp_shared: Sequence[str] | None = None,
+        mcp_fresh: Sequence[str] | None = None,
+        mcp_adhoc: Sequence[Mapping[str, Any]] | None = None,
     ) -> str:
         """Start background work and route its terminal result to the parent."""
         try:
             record = await self._create_task(
                 task, label, origin_channel, origin_chat_id, session_key,
                 origin_message_id, temperature, workspace_scope, runtime, announce=True, origin_turn_id=origin_turn_id,
-                session_policy=session_policy,
+                session_policy=session_policy, mcp_shared=mcp_shared, mcp_fresh=mcp_fresh, mcp_adhoc=mcp_adhoc,
             )
         except SubagentControlError as exc:
             return ToolResult.error(f"Error: {exc}")
@@ -648,13 +748,16 @@ class SubagentManager:
         runtime: LLMRuntime | None = None,
         origin_turn_id: str | None = None,
         session_policy: SessionPolicy | None = None,
+        mcp_shared: Sequence[str] | None = None,
+        mcp_fresh: Sequence[str] | None = None,
+        mcp_adhoc: Sequence[Mapping[str, Any]] | None = None,
     ) -> str:
         """Wait for the same task lifecycle without a background notice."""
         try:
             record = await self._create_task(
                 task, label, origin_channel, origin_chat_id, session_key,
                 origin_message_id, temperature, workspace_scope, runtime, announce=False, origin_turn_id=origin_turn_id,
-                session_policy=session_policy,
+                session_policy=session_policy, mcp_shared=mcp_shared, mcp_fresh=mcp_fresh, mcp_adhoc=mcp_adhoc,
             )
         except SubagentControlError as exc:
             return ToolResult.error(f"Error: {exc}")
@@ -770,7 +873,8 @@ class SubagentManager:
             cfg.restrict_to_workspace = workspace_scope.restrict_to_workspace
         # Construct from the agent workspace; the bound scope below supplies the project cwd.
         tools = self._build_tools(tools_config=cfg, exec_manager=record.exec_manager)
-        system_prompt = self._build_subagent_prompt(workspace=root)
+        await self._attach_mcp(record, tools)
+        system_prompt = self._build_subagent_prompt(workspace=root, mcp_servers=record.mcp_granted)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             *record.session.get_history(),
@@ -942,7 +1046,9 @@ class SubagentManager:
         await self.bus.publish_inbound(msg)
         logger.debug("Subagent [{}] announced result to {}:{}", task_id, origin['channel'], origin['chat_id'])
 
-    def _build_subagent_prompt(self, workspace: Path | None = None) -> str:
+    def _build_subagent_prompt(
+        self, workspace: Path | None = None, mcp_servers: Sequence[str] = (),
+    ) -> str:
         from nanobot.agent.skills import SkillsLoader
 
         agent_workspace = self.workspace.expanduser().resolve()
@@ -962,6 +1068,18 @@ class SubagentManager:
             agent_workspace=str(agent_workspace),
             history_log=history_log,
             skills_summary=skills_summary or "",
+        ) + self._mcp_prompt_note(mcp_servers)
+
+    @staticmethod
+    def _mcp_prompt_note(mcp_servers: Sequence[str]) -> str:
+        if not mcp_servers:
+            return ""
+        names = ", ".join(sorted(dict.fromkeys(mcp_servers)))
+        return (
+            "\n## MCP tools\n\n"
+            f"The parent granted these MCP servers for this task: {names}. "
+            "Their tools appear as `mcp_<server>_<tool>`. Use them directly; "
+            "do not install or start your own copy of the same server.\n"
         )
 
     async def cancel_by_session(self, session_key: str) -> int:
@@ -1011,3 +1129,25 @@ class SubagentManager:
             1 for tid, task in self._running_tasks.items()
             if self._tasks[tid].status.owner == session_key and not task.done()
         )
+
+
+_AD_HOC_MCP_KEYS = frozenset({
+    "name", "type", "command", "args", "env", "cwd", "url", "headers",
+    "use_proxy", "tool_timeout", "enabled_tools", "auth",
+})
+
+
+def _ad_hoc_server_config(name: str, payload: Mapping[str, Any]) -> Any:
+    """Build an MCP server definition supplied inline by the parent turn."""
+    from nanobot.config.schema import MCPServerConfig
+
+    if not name:
+        raise ValueError("mcp_new entry requires a non-empty name")
+    unknown = sorted(set(payload) - _AD_HOC_MCP_KEYS)
+    if unknown:
+        raise ValueError(f"unknown keys: {', '.join(unknown)}")
+    data = {key: value for key, value in payload.items() if key != "name"}
+    config = MCPServerConfig(**data)
+    if not config.command and not config.url:
+        raise ValueError("requires command or url")
+    return config

@@ -388,6 +388,7 @@ def serve(
             session_manager=session_manager,
             hook_factories=[create_file_edit_activity_hook],
             tool_registry=tools,
+            mcp_provider=mcp_provider,
         )
     except ValueError as exc:
         console.print(f"[red]Error: {exc}[/red]")

@@ -39,6 +39,10 @@ class SubagentStatus:
     created_at: float = field(default_factory=time.time)
     completed_at: float | None = None
     revision: int = 0
+    # MCP capabilities requested at create time and the ones actually granted.
+    mcp_requested: dict[str, list[str]] = field(default_factory=dict)
+    mcp_granted: list[str] = field(default_factory=list)
+    mcp_error: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, object]:
         """Serialize task observations without exposing ownership or resources."""
@@ -63,4 +67,9 @@ class SubagentStatus:
             "partial": self.partial,
             "stop_reason": self.stop_reason,
             "error": self.error,
+            "mcp": {
+                "requested": {key: list(value) for key, value in self.mcp_requested.items()},
+                "granted": list(self.mcp_granted),
+                "errors": list(self.mcp_error),
+            },
         }

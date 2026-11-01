@@ -9,8 +9,10 @@ from nanobot.agent.subagent import SubagentControlError
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
 from nanobot.agent.tools.context import current_request_context, current_request_session_key
 from nanobot.agent.tools.schema import (
+    ArraySchema,
     BooleanSchema,
     NumberSchema,
+    ObjectSchema,
     StringSchema,
     tool_parameters_schema,
 )
@@ -52,6 +54,34 @@ if TYPE_CHECKING:
         "Delivery receipts mean injected into the task transcript, not that the task acted on the message.",
         max_length=8192,
     ),
+    mcp=ArraySchema(
+        StringSchema(""),
+        description=(
+            "For create: configured MCP servers whose EXISTING connections and tools the subagent may use "
+            "(e.g. ['playwright']). Shared, cheap, no new process. A server that cannot run twice "
+            "(single-account chat clients) must be shared, never fresh."
+        ),
+        max_items=16,
+    ),
+    mcp_fresh=ArraySchema(
+        StringSchema(""),
+        description=(
+            "For create: configured MCP servers to start as DEDICATED connections owned by this task and "
+            "closed when it ends (e.g. ['playwright']). Use when the server is stateful per client."
+        ),
+        max_items=16,
+    ),
+    mcp_new=ArraySchema(
+        ObjectSchema(
+            additional_properties=True,
+            description=(
+                "For create: ad-hoc MCP server definition not present in config. Keys: name (required), "
+                "command+args or url, optional type/env/cwd/headers/tool_timeout/enabled_tools/use_proxy."
+            ),
+        ),
+        description="For create: ad-hoc MCP servers to start for this task only (closed at the end).",
+        max_items=8,
+    ),
     required=["action"],
 ))
 class SubagentTool(Tool):
@@ -86,12 +116,18 @@ class SubagentTool(Tool):
     async def execute(
         self, action: str, task_id: str | None = None, message: str | None = None,
         task: str | None = None, label: str | None = None,
-        temperature: float | None = None, wait: bool = False, **kwargs: Any,
+        temperature: float | None = None, wait: bool = False,
+        mcp: list[str] | None = None,
+        mcp_fresh: list[str] | None = None,
+        mcp_new: list[dict[str, Any]] | None = None,
+        **kwargs: Any,
     ) -> str:
         if action == "create":
             if not task or not task.strip():
                 return ToolResult.error("Error: create requires a non-empty task")
-            return await self._create_task(task, label, temperature, wait)
+            return await self._create_task(
+                task, label, temperature, wait, mcp, mcp_fresh, mcp_new,
+            )
         owner = current_request_session_key()
         try:
             if action == "check":
@@ -116,6 +152,9 @@ class SubagentTool(Tool):
 
     async def _create_task(
         self, task: str, label: str | None, temperature: float | None, wait: bool,
+        mcp: list[str] | None = None,
+        mcp_fresh: list[str] | None = None,
+        mcp_new: list[dict[str, Any]] | None = None,
     ) -> str:
         request_ctx = current_request_context()
         if request_ctx is None or request_ctx.runtime is None:
@@ -144,4 +183,9 @@ class SubagentTool(Tool):
                 persist=request_ctx.persist_session,
                 log_content=request_ctx.log_content,
             ),
+            mcp_shared=[str(name).strip() for name in (mcp or []) if str(name).strip()],
+            mcp_fresh=[str(name).strip() for name in (mcp_fresh or []) if str(name).strip()],
+            mcp_adhoc=[
+                dict(payload) for payload in (mcp_new or []) if isinstance(payload, dict)
+            ],
         )

@@ -122,6 +122,7 @@ from nanobot.utils.runtime import (
 )
 
 if TYPE_CHECKING:
+    from nanobot.agent.tools.mcp import MCPProvider
     from nanobot.config.schema import (
         ChannelsConfig,
         Config,
@@ -303,6 +304,7 @@ class AgentLoop:
         restrict_to_workspace: bool = False,
         session_manager: SessionManager | None = None,
         tool_registry: ToolRegistry | None = None,
+        mcp_provider: "MCPProvider | None" = None,
         channels_config: ChannelsConfig | None = None,
         timezone: str | None = None,
         session_ttl_minutes: int = 0,
@@ -427,6 +429,7 @@ class AgentLoop:
             max_concurrent_subagents=max_concurrent_subagents,
             consolidator=self.consolidator,
             session_manager=self.sessions,
+            mcp_provider=mcp_provider,
         )
         self._unified_session = unified_session
         self._running = False
