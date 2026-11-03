@@ -807,6 +807,7 @@ class TelegramChannel(BaseChannel):
             allowed_updates.append("guest_message")
             self.logger.debug("guest mode enabled")
 
+        self.logger.debug("Telegram allowed_updates={}", allowed_updates)
         if self.config.mode == "webhook":
             self.logger.info("Starting bot (webhook mode)...")
         else:
@@ -2104,6 +2105,12 @@ class TelegramChannel(BaseChannel):
         message = update.guest_message
         if message is None:
             return
+        self.logger.info(
+            "Guest summon: chat={} caller={} query_id={}",
+            getattr(getattr(message, "chat", None), "id", None),
+            getattr(getattr(message, "guest_bot_caller_user", None), "username", None),
+            getattr(message, "guest_query_id", None),
+        )
         try:
             await self._process_guest_message(message)
         except Exception as e:
