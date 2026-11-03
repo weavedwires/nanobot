@@ -1,6 +1,7 @@
 """Guest mode, ``<n>`` history prefix and live progress folding."""
 
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -147,6 +148,27 @@ def test_store_keeps_unlimited_history_and_updates_in_place(tmp_path) -> None:
 
     assert store.recent(-100, 1)[0][1] == "финал"
     assert store.recent(-100, 2)[0][1] == "m1199"
+
+
+def test_history_store_accepts_telegram_datetime(tmp_path) -> None:
+    """PTB hands us ``message.date`` as datetime, never an epoch int."""
+    channel = _channel(tmp_path / "history.sqlite3")
+    message = SimpleNamespace(
+        chat=SimpleNamespace(type="group", id=-5338396398),
+        chat_id=-5338396398,
+        text="тест",
+        caption=None,
+        message_id=7,
+        date=datetime(2026, 11, 4, 2, 53, 59, tzinfo=timezone.utc),
+        reply_to_message=None,
+    )
+
+    channel._buffer_chat_message(
+        message, SimpleNamespace(id=12345, username="alice", first_name="Alice"),
+    )
+
+    rows = channel._history.recent(-5338396398, 1)
+    assert rows == [("@alice", "тест")]
 
 
 def test_chat_history_is_group_only(tmp_path) -> None:

@@ -2291,8 +2291,11 @@ class TelegramChannel(BaseChannel):
         chat_id = message.chat_id
         sender_id = self._sender_id(user)
         # Passive history first: it must include unpaired senders, and reading
-        # is not reacting.
-        self._buffer_chat_message(message, user)
+        # is not reacting. A store failure must never swallow the message.
+        try:
+            self._buffer_chat_message(message, user)
+        except Exception as e:
+            self.logger.debug("Chat history write failed for {}: {}", chat_id, e)
         if not self.is_allowed(sender_id):
             await self._send_pairing_code_if_private(sender_id, message, user)
             return

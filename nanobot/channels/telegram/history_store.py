@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,16 @@ CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages (chat_id, id);
 
 def default_history_path() -> Path:
     return Path(get_data_dir()) / "telegram_history.sqlite3"
+
+
+def _coerce_ts(value: Any) -> int:
+    """Normalize a Telegram date (datetime, epoch numbers, junk) to an epoch."""
+    if isinstance(value, datetime):
+        return int(value.timestamp())
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(time.time())
 
 
 class TelegramHistoryStore:
@@ -72,7 +83,7 @@ class TelegramHistoryStore:
         text: str,
         sender: str = "",
         is_bot: bool = False,
-        ts: int | None = None,
+        ts: Any = None,
     ) -> None:
         """Store one message; re-recording the same id updates the text in place."""
         if not text:
@@ -93,7 +104,7 @@ class TelegramHistoryStore:
                         sender or "",
                         text,
                         1 if is_bot else 0,
-                        int(ts if ts is not None else time.time()),
+                        _coerce_ts(ts),
                     ),
                 )
                 conn.commit()
