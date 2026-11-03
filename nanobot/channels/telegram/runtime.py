@@ -4,7 +4,6 @@ import asyncio
 import re
 import time
 import unicodedata
-from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -42,6 +41,7 @@ from nanobot.bus.events import OutboundMessage
 from nanobot.bus.outbound_events import ProgressEvent
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.base import BaseChannel
+from nanobot.channels.telegram.history_store import TelegramHistoryStore
 from nanobot.command.builtin import build_help_text
 from nanobot.config.network import NetworkConfig
 from nanobot.config.paths import get_media_dir
@@ -503,14 +503,11 @@ class TelegramConfig(Base):
     # Edit the guest message while it works (answerGuestQuery + editMessageText).
     # Off = one final answer only, for transports where guest edits are rejected.
     guest_streaming: bool = True
-    # Messages retained per chat for the ``<n> <query>`` prefix (a busy day of
-    # chatter must stay summarizable). Memory only: restarts drop the buffer.
-    chat_history_buffer: int = 1000
+    # Messages retained per chat for the ``<n> <query>`` prefix live in SQLite;
+    # the table is never pruned. Empty path => ``<data dir>/telegram_history.sqlite3``.
+    history_db: str = ""
     # Maximum number of messages a single ``<n>`` request may attach.
     chat_history_limit: int = 1000
-    # Character budget for the attached transcript, so a 1000-message request
-    # cannot blow up the context window.
-    chat_history_max_chars: int = 40000
     # Opt in to Bot API 10.1 sendRichMessage for richer markdown rendering.
     rich_messages: bool = False
     stream_edit_interval: float = Field(default=_STREAM_EDIT_INTERVAL_DEFAULT, ge=0.1)
@@ -648,8 +645,8 @@ class TelegramChannel(BaseChannel):
         self._compaction_notices: dict[tuple[str, str], int] = {}
         self._inbound_buffers: dict[str, list[_QueuedTelegramUpdate]] = {}
         self._inbound_workers: dict[str, asyncio.Task[None]] = {}
-        # Passive per-chat history used by the ``<n> <query>`` prefix.
-        self._chat_history: dict[str, deque[tuple[str, str]]] = {}
+        # Durable per-chat transcript used by the ``<n> <query>`` prefix.
+        self._history = TelegramHistoryStore(self.config.history_db or None)
         # chat_id -> (guest_query_id, monotonic deadline) for open guest summons.
         self._pending_guest: dict[str, tuple[str, float]] = {}
         self._rich_send_disabled: bool = False  # Latch off if Bot API < 10.1
@@ -921,6 +918,7 @@ class TelegramChannel(BaseChannel):
     async def stop(self) -> None:
         """Stop the Telegram bot."""
         self._running = False
+        self._history.close()
 
         for chat_id in list(self._typing_tasks):
             self._stop_typing(chat_id)
@@ -1290,13 +1288,17 @@ class TelegramChannel(BaseChannel):
                     return
 
             chunks = _split_telegram_markdown(text, TELEGRAM_MAX_MESSAGE_LEN)
+            last_message_id: int | None = None
             for i, chunk in enumerate(chunks):
                 is_last = (i == len(chunks) - 1)
-                await self._send_text(
+                sent_id = await self._send_text(
                     chat_id, chunk, reply_params, thread_kwargs,
                     render_as_blockquote=render_as_blockquote,
                     reply_markup=reply_markup if is_last else None,
                 )
+                if sent_id is not None:
+                    last_message_id = sent_id
+            self._record_outgoing(msg.chat_id, last_message_id, text, msg.metadata)
 
     async def _maybe_render_live_progress(self, msg: OutboundMessage) -> bool:
         """Fold a progress/tool hint into the live message instead of posting it.
@@ -1363,21 +1365,22 @@ class TelegramChannel(BaseChannel):
         thread_kwargs: dict[str, int] | None = None,
         render_as_blockquote: bool = False,
         reply_markup: InlineKeyboardMarkup | None = None,
-    ) -> None:
+    ) -> int | None:
         app = self._require_app()
         try:
             html = _tool_hint_to_telegram_blockquote(text) if render_as_blockquote else _markdown_to_telegram_html(text)
-            await self._call_with_retry(
+            sent = await self._call_with_retry(
                 app.bot.send_message,
                 chat_id=chat_id, text=html, parse_mode="HTML",
                 reply_parameters=reply_params,
                 reply_markup=reply_markup,
                 **(thread_kwargs or {}),
             )
+            return getattr(sent, "message_id", None)
         except BadRequest as e:
             self.logger.warning("HTML parse failed, falling back to plain text: {}", e)
             try:
-                await self._call_with_retry(
+                sent = await self._call_with_retry(
                     app.bot.send_message,
                     chat_id=chat_id,
                     text=text,
@@ -1385,6 +1388,7 @@ class TelegramChannel(BaseChannel):
                     reply_markup=reply_markup,
                     **(thread_kwargs or {}),
                 )
+                return getattr(sent, "message_id", None)
             except Exception:
                 self.logger.exception("Error sending message")
                 raise
@@ -1482,6 +1486,7 @@ class TelegramChannel(BaseChannel):
             if message_thread_id := meta.get("message_thread_id"):
                 thread_kwargs["message_thread_id"] = message_thread_id
             raw_text = buf.text
+            self._record_outgoing(chat_id, buf.message_id, raw_text, meta)
 
             if buf.inline_message_id is not None:
                 # Guest turn: the posted message is edited in place; a guest bot
@@ -1985,60 +1990,60 @@ class TelegramChannel(BaseChannel):
 
     # --- passive chat history, ``<n>`` prefix, guest mode --------------------
 
-    def _history_capacity(self) -> int:
-        return max(50, int(self.config.chat_history_buffer))
-
     def _buffer_chat_message(self, message: Message, user: User) -> None:
-        """Remember a group message for a later ``<n> <query>`` request.
+        """Persist a group message for a later ``<n> <query>`` request.
 
-        Passive by design: no LLM calls, no replies, bounded per chat. Group
-        messages reach this point only when the bot can read them (privacy mode
-        off or bot is an admin).
+        Passive by design: no LLM calls, no replies. Group messages reach this
+        point only when the bot can read them (privacy mode off or bot admin).
         """
         chat = getattr(message, "chat", None)
         if chat is None or getattr(chat, "type", "private") == "private":
             return
-        text = (message.text or message.caption or "").strip()
-        if not text:
+        text = message.text or message.caption or ""
+        if not text.strip():
             return
-        chat_id = str(getattr(chat, "id", "") or "")
-        if not chat_id:
+        chat_id = getattr(chat, "id", None)
+        message_id = getattr(message, "message_id", None)
+        if chat_id is None or message_id is None:
             return
-        capacity = self._history_capacity()
-        buf = self._chat_history.get(chat_id)
-        if buf is None or buf.maxlen != capacity:
-            buf = deque(buf or (), maxlen=capacity)
-            self._chat_history[chat_id] = buf
         label = f"@{user.username}" if user.username else (user.first_name or str(user.id))
-        buf.append((label, text[:500]))
+        bot_id = self._bot_user_id
+        self._history.record(
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+            sender=label,
+            is_bot=bool(bot_id and getattr(user, "id", None) == bot_id),
+            ts=getattr(message, "date", None),
+        )
+
+    def _record_outgoing(
+        self, chat_id: str, message_id: int | None, text: str, metadata: dict[str, Any],
+    ) -> None:
+        """Store the bot's own final message so ``<n>`` sees both sides."""
+        if message_id is None or not text.strip():
+            return
+        if metadata.get("is_group") is not True:
+            return
+        self._history.record(
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+            sender=f"@{self._bot_username}" if self._bot_username else "bot",
+            is_bot=True,
+        )
 
     def _format_chat_history(self, chat_id: str, count: int) -> str | None:
-        buf = self._chat_history.get(chat_id)
-        if not buf or count <= 0:
-            return None
-        count = min(count, int(self.config.chat_history_limit), len(buf))
         if count <= 0:
             return None
-        recent = list(buf)[-count:]
-        budget = max(1000, int(self.config.chat_history_max_chars))
-        per_message = max(80, min(500, budget // max(len(recent), 1)))
-        lines: list[str] = []
-        used = 0
-        for label, text in reversed(recent):
-            line = f"{label}: {text[:per_message]}"
-            if lines and used + len(line) + 1 > budget:
-                break
-            lines.append(line)
-            used += len(line) + 1
-        lines.reverse()
-        omitted = len(recent) - len(lines)
-        header = f"[Последние {len(lines)} сообщений этого чата до твоего вызова]"
-        if omitted > 0:
-            header = (
-                f"[Последние {len(lines)} из {len(recent)} запрошенных сообщений "
-                f"этого чата до твоего вызова; {omitted} более старых опущено "
-                f"из-за лимита объёма]"
-            )
+        count = min(count, int(self.config.chat_history_limit))
+        rows = self._history.recent(chat_id, count)
+        if not rows:
+            return None
+        lines = [f"{label}: {text}" for label, text in rows]
+        header = (
+            f"[Последние {len(rows)} сообщений этого чата до твоего вызова]"
+        )
         return header + "\n" + "\n".join(lines)
 
     @staticmethod

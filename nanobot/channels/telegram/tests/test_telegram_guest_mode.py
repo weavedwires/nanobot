@@ -14,6 +14,7 @@ except ImportError:
 from nanobot.bus.events import OutboundMessage
 from nanobot.bus.outbound_events import ProgressEvent
 from nanobot.bus.queue import MessageBus
+from nanobot.channels.telegram.history_store import TelegramHistoryStore
 from nanobot.channels.telegram.runtime import (
     TelegramChannel,
     _GuestMessageHandler,
@@ -29,7 +30,7 @@ class _Bot:
 
     async def send_message(self, **kwargs):
         self.sent.append(kwargs)
-        return SimpleNamespace(message_id=len(self.sent))
+        return SimpleNamespace(message_id=100 + len(self.sent))
 
     async def edit_message_text(self, **kwargs):
         self.edits.append(kwargs)
@@ -43,16 +44,19 @@ class _Bot:
         pass
 
 
-def _channel(*, allow_from: list[str] | None = None, guest_mode: bool = True) -> TelegramChannel:
+def _channel(db_path=None, **overrides) -> TelegramChannel:
     config = {
         "enabled": True,
         "token": "123:abc",
-        "allow_from": allow_from if allow_from is not None else ["alice"],
-        "guest_mode": guest_mode,
-        "chat_history_limit": 20,
+        "allow_from": ["alice"],
+        "guest_mode": True,
+        "chat_history_limit": 1000,
         "streaming": True,
         "stream_edit_interval": 0.1,
     }
+    config.update(overrides)
+    if db_path is not None:
+        config["history_db"] = str(db_path)
     channel = TelegramChannel(config, MessageBus())
     channel._bot_username = "nanobot_test"
     channel._bot_user_id = 999
@@ -61,15 +65,25 @@ def _channel(*, allow_from: list[str] | None = None, guest_mode: bool = True) ->
     return channel
 
 
-def _group_message(text: str, *, chat_id: int = -100123, username: str = "bob", user_id: int = 7):
-    return SimpleNamespace(
-        chat=SimpleNamespace(type="group", id=chat_id),
-        chat_id=chat_id,
-        text=text,
-        caption=None,
-        message_id=10,
-        reply_to_message=None,
-    ), SimpleNamespace(id=user_id, username=username, first_name="Bob")
+def _group_message(
+    text: str,
+    *,
+    chat_id: int = -100123,
+    username: str = "bob",
+    user_id: int = 7,
+    message_id: int = 10,
+):
+    return (
+        SimpleNamespace(
+            chat=SimpleNamespace(type="group", id=chat_id),
+            chat_id=chat_id,
+            text=text,
+            caption=None,
+            message_id=message_id,
+            reply_to_message=None,
+        ),
+        SimpleNamespace(id=user_id, username=username, first_name="Bob"),
+    )
 
 
 def _guest_summon(
@@ -102,45 +116,6 @@ def test_split_history_prefix() -> None:
     assert TelegramChannel._split_history_prefix("  12  ") == (12, "")
 
 
-def test_history_buffer_keeps_a_thousand_messages() -> None:
-    channel = _channel()
-
-    for index in range(1200):
-        channel._buffer_chat_message(*_group_message(f"m{index}"))
-
-    assert channel._history_capacity() >= 1000
-    assert len(channel._chat_history["-100123"]) == 1000
-    assert channel._chat_history["-100123"][0][1] == "m200"
-    assert channel._chat_history["-100123"][-1][1] == "m1199"
-
-    history = channel._format_chat_history("-100123", 1000)
-    assert history is not None
-    assert "m1199" in history
-    assert "m200" not in history or "опущено" in history
-    assert len(history) <= int(channel.config.chat_history_max_chars) + 200
-
-
-def test_history_request_is_capped_by_budget() -> None:
-    config = {
-        "enabled": True,
-        "token": "123:abc",
-        "allow_from": ["alice"],
-        "chat_history_max_chars": 1000,
-        "chat_history_limit": 1000,
-    }
-    channel = TelegramChannel(config, MessageBus())
-
-    for index in range(50):
-        channel._buffer_chat_message(*_group_message(f"сообщение номер {index} с текстом"))
-
-    history = channel._format_chat_history("-100123", 50)
-
-    assert history is not None
-    assert "опущено" in history
-    assert "сообщение номер 49" in history
-    assert len(history) <= 1200
-
-
 def test_strip_bot_mention() -> None:
     channel = _channel()
 
@@ -149,47 +124,92 @@ def test_strip_bot_mention() -> None:
     assert channel._strip_bot_mention("@nanobot_tests counted") == "@nanobot_tests counted"
 
 
-def test_chat_history_is_group_only_and_bounded() -> None:
-    channel = _channel()
-    message, user = _group_message("первое")
-    channel._buffer_chat_message(message, user)
+def test_store_persists_across_instances(tmp_path) -> None:
+    db = tmp_path / "history.sqlite3"
+    first = TelegramHistoryStore(db)
+    first.record(chat_id=-100, message_id=1, text="привет", sender="@bob")
+
+    second = TelegramHistoryStore(db)
+
+    assert second.recent(-100, 10) == [("@bob", "привет")]
+    assert second.stats()["messages"] == 1
+
+
+def test_store_keeps_unlimited_history_and_updates_in_place(tmp_path) -> None:
+    store = TelegramHistoryStore(tmp_path / "history.sqlite3")
+    for index in range(1200):
+        store.record(chat_id=-100, message_id=index, text=f"m{index}")
+
+    assert store.stats()["messages"] == 1200
+
+    store.record(chat_id=-100, message_id=1200, text="черновик")
+    store.update_text(chat_id=-100, message_id=1200, text="финал")
+
+    assert store.recent(-100, 1)[0][1] == "финал"
+    assert store.recent(-100, 2)[0][1] == "m1199"
+
+
+def test_chat_history_is_group_only(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3")
+    channel._buffer_chat_message(*_group_message("первое"))
 
     private_message = SimpleNamespace(
-        chat=SimpleNamespace(type="private", id=1), chat_id=1, text="личное", caption=None,
+        chat=SimpleNamespace(type="private", id=1),
+        chat_id=1,
+        text="личное",
+        caption=None,
+        message_id=1,
     )
-    channel._buffer_chat_message(private_message, user)
+    channel._buffer_chat_message(
+        private_message, SimpleNamespace(id=5, username="alice", first_name="Alice"),
+    )
 
-    assert "-100123" in channel._chat_history
-    assert "1" not in channel._chat_history
+    assert channel._history.recent(-100123, 10) == [("@bob", "первое")]
+    assert channel._history.recent(1, 10) == []
+    assert channel._format_chat_history("1", 10) is None
 
-    for index in range(60):
-        channel._buffer_chat_message(*_group_message(f"m{index}"))
-    assert len(channel._chat_history["-100123"]) <= channel._history_capacity()
 
-    history = channel._format_chat_history("-100123", 2)
+def test_thousand_message_request_is_not_truncated(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3")
+    for index in range(1200):
+        channel._buffer_chat_message(*_group_message(f"m{index}", message_id=index))
+
+    history = channel._format_chat_history("-100123", 1000)
+
     assert history is not None
-    assert history.count("\n") >= 2
-    assert "m59" in history
-    assert channel._format_chat_history("-100123", 0) is None
+    assert "m1199" in history
+    assert "m200" in history
+    assert "m199" not in history
+    assert "опущено" not in history
+
+
+def test_history_request_is_capped_by_limit(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3", chat_history_limit=5)
+    for index in range(50):
+        channel._buffer_chat_message(*_group_message(f"m{index}", message_id=index))
+
+    history = channel._format_chat_history("-100123", 50)
+
+    assert history is not None
+    assert history.count("\n") == 5
+    assert "m49" in history
+    assert "m44" not in history
 
 
 def test_guest_handler_only_matches_guest_updates() -> None:
     handler = _GuestMessageHandler(AsyncMock())
-    guest_update = SimpleNamespace(guest_message=object())
-    plain_update = SimpleNamespace(guest_message=None)
 
     # Non-Update objects are never claimed.
-    assert handler.check_update(guest_update) is False
-    assert handler.check_update(plain_update) is False
+    assert handler.check_update(SimpleNamespace(guest_message=object())) is False
+    assert handler.check_update(SimpleNamespace(guest_message=None)) is False
 
 
 @pytest.mark.asyncio
-async def test_unpaired_guest_summon_is_ignored_silently() -> None:
-    channel = _channel(allow_from=["alice"])
+async def test_unpaired_guest_summon_is_ignored_silently(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3", allow_from=["alice"])
     channel._handle_message = AsyncMock()
-    message = _guest_summon("@nanobot_test привет", caller_username="stranger")
 
-    await channel._process_guest_message(message)
+    await channel._process_guest_message(_guest_summon("@nanobot_test привет", caller_username="x"))
 
     channel._handle_message.assert_not_called()
     assert channel._pending_guest == {}
@@ -197,11 +217,15 @@ async def test_unpaired_guest_summon_is_ignored_silently() -> None:
 
 
 @pytest.mark.asyncio
-async def test_paired_guest_summon_attaches_history_and_marks_pending() -> None:
-    channel = _channel(allow_from=["alice"])
+async def test_paired_guest_summon_attaches_history_and_marks_pending(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3")
     channel._handle_message = AsyncMock()
-    channel._buffer_chat_message(*_group_message("обсуждали мосты", chat_id=-100555, username="bob"))
-    channel._buffer_chat_message(*_group_message("и туннели", chat_id=-100555, username="eve"))
+    channel._buffer_chat_message(
+        *_group_message("обсуждали мосты", chat_id=-100555, username="bob", message_id=1),
+    )
+    channel._buffer_chat_message(
+        *_group_message("и туннели", chat_id=-100555, username="eve", message_id=2),
+    )
 
     await channel._process_guest_message(_guest_summon("@nanobot_test 2 о чём говорили"))
 
@@ -216,8 +240,24 @@ async def test_paired_guest_summon_attaches_history_and_marks_pending() -> None:
 
 
 @pytest.mark.asyncio
-async def test_guest_final_answer_uses_answer_guest_query() -> None:
-    channel = _channel()
+async def test_bot_reply_is_stored_in_history(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3")
+
+    await channel.send(
+        OutboundMessage(
+            channel="telegram",
+            chat_id="-100123",
+            content="сейчас +5",
+            metadata={"is_group": True},
+        )
+    )
+
+    assert channel._history.recent(-100123, 5) == [("@nanobot_test", "сейчас +5")]
+
+
+@pytest.mark.asyncio
+async def test_guest_final_answer_uses_answer_guest_query(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3")
     channel._pending_guest["-100555"] = ("gq-1", time.monotonic() + 60)
 
     await channel.send(
@@ -232,16 +272,20 @@ async def test_guest_final_answer_uses_answer_guest_query() -> None:
 
 
 @pytest.mark.asyncio
-async def test_live_progress_reuses_one_message() -> None:
-    channel = _channel()
+async def test_live_progress_reuses_one_message(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3")
     metadata = {"_wants_stream": True}
     first = OutboundMessage(
-        channel="telegram", chat_id="-100123", content="Смотрю погоду",
+        channel="telegram",
+        chat_id="-100123",
+        content="Смотрю погоду",
         metadata=dict(metadata),
         event=ProgressEvent(content="Смотрю погоду", tool_hint=True),
     )
-    second_msg = OutboundMessage(
-        channel="telegram", chat_id="-100123", content="Считаю ветер",
+    second = OutboundMessage(
+        channel="telegram",
+        chat_id="-100123",
+        content="Считаю ветер",
         metadata=dict(metadata),
         event=ProgressEvent(content="Считаю ветер", tool_hint=True),
     )
@@ -251,7 +295,7 @@ async def test_live_progress_reuses_one_message() -> None:
     assert len(bot.sent) == 1
 
     channel._stream_bufs["-100123"].last_edit = 0.0
-    assert await channel._maybe_render_live_progress(second_msg) is True
+    assert await channel._maybe_render_live_progress(second) is True
     assert len(bot.sent) == 1
     assert len(bot.edits) == 1
     assert "Смотрю погоду" in bot.edits[0]["text"]
@@ -259,13 +303,16 @@ async def test_live_progress_reuses_one_message() -> None:
 
 
 @pytest.mark.asyncio
-async def test_stream_end_replaces_progress_with_final_answer() -> None:
-    channel = _channel()
+async def test_stream_end_replaces_progress_with_final_answer(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3")
     buf = _StreamBuf(text="Ответ", message_id=5, progress=["Смотрю погоду"])
     channel._stream_bufs["-100123"] = buf
 
-    await channel.send_delta("-100123", "", {"_wants_stream": True}, stream_end=True)
+    await channel.send_delta(
+        "-100123", "", {"_wants_stream": True, "is_group": True}, stream_end=True,
+    )
 
     bot = channel._app.bot
     assert bot.edits[-1]["text"] == "Ответ"
     assert "-100123" not in channel._stream_bufs
+    assert channel._history.recent(-100123, 1) == [("@nanobot_test", "Ответ")]
