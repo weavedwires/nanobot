@@ -97,8 +97,48 @@ def _guest_summon(
 
 def test_split_history_prefix() -> None:
     assert TelegramChannel._split_history_prefix("5 о чём говорили") == (5, "о чём говорили")
+    assert TelegramChannel._split_history_prefix("1000 о чём говорили") == (1000, "о чём говорили")
     assert TelegramChannel._split_history_prefix("какая погода") == (0, "какая погода")
     assert TelegramChannel._split_history_prefix("  12  ") == (12, "")
+
+
+def test_history_buffer_keeps_a_thousand_messages() -> None:
+    channel = _channel()
+
+    for index in range(1200):
+        channel._buffer_chat_message(*_group_message(f"m{index}"))
+
+    assert channel._history_capacity() >= 1000
+    assert len(channel._chat_history["-100123"]) == 1000
+    assert channel._chat_history["-100123"][0][1] == "m200"
+    assert channel._chat_history["-100123"][-1][1] == "m1199"
+
+    history = channel._format_chat_history("-100123", 1000)
+    assert history is not None
+    assert "m1199" in history
+    assert "m200" not in history or "опущено" in history
+    assert len(history) <= int(channel.config.chat_history_max_chars) + 200
+
+
+def test_history_request_is_capped_by_budget() -> None:
+    config = {
+        "enabled": True,
+        "token": "123:abc",
+        "allow_from": ["alice"],
+        "chat_history_max_chars": 1000,
+        "chat_history_limit": 1000,
+    }
+    channel = TelegramChannel(config, MessageBus())
+
+    for index in range(50):
+        channel._buffer_chat_message(*_group_message(f"сообщение номер {index} с текстом"))
+
+    history = channel._format_chat_history("-100123", 50)
+
+    assert history is not None
+    assert "опущено" in history
+    assert "сообщение номер 49" in history
+    assert len(history) <= 1200
 
 
 def test_strip_bot_mention() -> None:

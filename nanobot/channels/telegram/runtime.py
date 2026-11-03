@@ -503,8 +503,14 @@ class TelegramConfig(Base):
     # Edit the guest message while it works (answerGuestQuery + editMessageText).
     # Off = one final answer only, for transports where guest edits are rejected.
     guest_streaming: bool = True
-    # Maximum number of earlier chat messages an ``<n>`` prefix may attach.
-    chat_history_limit: int = 20
+    # Messages retained per chat for the ``<n> <query>`` prefix (a busy day of
+    # chatter must stay summarizable). Memory only: restarts drop the buffer.
+    chat_history_buffer: int = 1000
+    # Maximum number of messages a single ``<n>`` request may attach.
+    chat_history_limit: int = 1000
+    # Character budget for the attached transcript, so a 1000-message request
+    # cannot blow up the context window.
+    chat_history_max_chars: int = 40000
     # Opt in to Bot API 10.1 sendRichMessage for richer markdown rendering.
     rich_messages: bool = False
     stream_edit_interval: float = Field(default=_STREAM_EDIT_INTERVAL_DEFAULT, ge=0.1)
@@ -1980,7 +1986,7 @@ class TelegramChannel(BaseChannel):
     # --- passive chat history, ``<n>`` prefix, guest mode --------------------
 
     def _history_capacity(self) -> int:
-        return max(50, int(self.config.chat_history_limit) * 2)
+        return max(50, int(self.config.chat_history_buffer))
 
     def _buffer_chat_message(self, message: Message, user: User) -> None:
         """Remember a group message for a later ``<n> <query>`` request.
@@ -2013,16 +2019,32 @@ class TelegramChannel(BaseChannel):
         count = min(count, int(self.config.chat_history_limit), len(buf))
         if count <= 0:
             return None
-        lines = [f"{label}: {text}" for label, text in list(buf)[-count:]]
-        return (
-            f"[Последние {count} сообщений этого чата до твоего вызова]\n"
-            + "\n".join(lines)
-        )
+        recent = list(buf)[-count:]
+        budget = max(1000, int(self.config.chat_history_max_chars))
+        per_message = max(80, min(500, budget // max(len(recent), 1)))
+        lines: list[str] = []
+        used = 0
+        for label, text in reversed(recent):
+            line = f"{label}: {text[:per_message]}"
+            if lines and used + len(line) + 1 > budget:
+                break
+            lines.append(line)
+            used += len(line) + 1
+        lines.reverse()
+        omitted = len(recent) - len(lines)
+        header = f"[Последние {len(lines)} сообщений этого чата до твоего вызова]"
+        if omitted > 0:
+            header = (
+                f"[Последние {len(lines)} из {len(recent)} запрошенных сообщений "
+                f"этого чата до твоего вызова; {omitted} более старых опущено "
+                f"из-за лимита объёма]"
+            )
+        return header + "\n" + "\n".join(lines)
 
     @staticmethod
     def _split_history_prefix(text: str) -> tuple[int, str]:
         """Split an optional leading ``<n>`` history request from the query."""
-        match = re.match(r"^\s*(\d{1,3})\s+(.*)$", text, re.S)
+        match = re.match(r"^\s*(\d{1,4})\s+(.*)$", text, re.S)
         if match is None:
             return 0, text.strip()
         return int(match.group(1)), match.group(2).strip()
