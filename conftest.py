@@ -41,6 +41,7 @@ def _isolate_runtime_stores(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[None]:
     """Isolate writable stores without making a directory for pure tests."""
+    import nanobot.channels.telegram.history_store as telegram_history
     import nanobot.llm_usage.service as llm_usage
     import nanobot.pairing.store as pairing_store
     import nanobot.session.location as session_location
@@ -62,6 +63,7 @@ def _isolate_runtime_stores(
     monkeypatch.setattr(session_location, "get_runtime_subdir", runtime_subdir)
     monkeypatch.setattr(star_prompt, "get_webui_dir", lambda: runtime_subdir("webui"))
     monkeypatch.setattr(pairing_store, "_store_path", lambda: data_dir() / "pairing.json")
+    monkeypatch.setattr(telegram_history, "get_data_dir", data_dir)
     monkeypatch.setattr(llm_usage, "get_data_dir", data_dir)
     stores: dict[Path, llm_usage.LLMUsageStore] = {}
     monkeypatch.setattr(llm_usage, "_STORES", stores)
