@@ -500,6 +500,9 @@ class TelegramConfig(Base):
     inline_keyboards: bool = False
     # Bot API 10.0 guest mode: answer users in chats the bot is not a member of.
     guest_mode: bool = False
+    # Edit the guest message while it works (answerGuestQuery + editMessageText).
+    # Off = one final answer only, for transports where guest edits are rejected.
+    guest_streaming: bool = True
     # Maximum number of earlier chat messages an ``<n>`` prefix may attach.
     chat_history_limit: int = 20
     # Opt in to Bot API 10.1 sendRichMessage for richer markdown rendering.
@@ -1582,6 +1585,8 @@ class TelegramChannel(BaseChannel):
         if buf.message_id is None and buf.draft_id is None and buf.inline_message_id is None:
             guest_query_id = self._guest_pending(chat_id)
             if guest_query_id is not None:
+                if not self.config.guest_streaming:
+                    return
                 buf.inline_message_id = await self._guest_post(
                     _strip_md_block(self._stream_display_text(buf)), guest_query_id,
                 )
@@ -2194,6 +2199,8 @@ class TelegramChannel(BaseChannel):
             return
         guest_query_id = self._guest_pending(chat_id)
         if guest_query_id is not None:
+            if not self.config.guest_streaming:
+                return
             buf.inline_message_id = await self._guest_post(text, guest_query_id)
             buf.last_edit = now
             return
