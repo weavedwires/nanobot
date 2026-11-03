@@ -4,8 +4,9 @@ import asyncio
 import re
 import time
 import unicodedata
+from collections import deque
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, TypeAlias, TypeVar, cast
@@ -16,6 +17,8 @@ from telegram import (
     BotCommand,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InlineQueryResultArticle,
+    InputTextMessageContent,
     Message,
     MessageEntity,
     ReactionTypeEmoji,
@@ -24,7 +27,14 @@ from telegram import (
     User,
 )
 from telegram.error import BadRequest, InvalidToken, NetworkError, RetryAfter, TimedOut
-from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import (
+    Application,
+    BaseHandler,
+    CallbackQueryHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 from telegram.request import BaseRequest, HTTPXRequest
 
 from nanobot.bus.delivery import ChannelNotReadyError, DeliveryRejectedError
@@ -425,6 +435,11 @@ def _split_telegram_markdown_html(content: str, max_html_len: int) -> list[str]:
 _SEND_MAX_RETRIES = 3
 _SEND_RETRY_BASE_DELAY = 0.5
 _STREAM_EDIT_INTERVAL_DEFAULT = 0.6
+# Guest replies are post-once/edit-many: Telegram flood control allows roughly
+# one edit per second per chat, so guest edits are never faster than this.
+_GUEST_STREAM_MIN_INTERVAL = 1.0
+# A guest query may be answered once; stale pendings must not swallow later sends.
+_GUEST_QUERY_TTL_S = 900.0
 
 
 @dataclass
@@ -435,6 +450,28 @@ class _StreamBuf:
     draft_id: int | None = None
     last_edit: float = 0.0
     stream_id: str | None = None
+    # Guest mode: the message is posted once via answerGuestQuery and then
+    # edited by inline_message_id.
+    inline_message_id: str | None = None
+    # Progress lines (tool hints, "смотрю…") shown above the live answer and
+    # replaced by the final answer when the turn ends.
+    progress: list[str] = field(default_factory=list)
+
+
+class _GuestMessageHandler(BaseHandler):
+    """Dispatch Bot API 10.0 ``guest_message`` updates only.
+
+    ``MessageHandler`` cannot be used: guest updates carry no ``message`` field,
+    so the filters would either drop them or double-handle normal messages.
+    """
+
+    def __init__(
+        self, callback: Callable[[Update, ContextTypes.DEFAULT_TYPE], Awaitable[None]],
+    ) -> None:
+        super().__init__(callback)
+
+    def check_update(self, update: object) -> bool:
+        return isinstance(update, Update) and update.guest_message is not None
 
 
 @dataclass
@@ -461,6 +498,10 @@ class TelegramConfig(Base):
     pool_timeout: float = 5.0
     streaming: bool = True
     inline_keyboards: bool = False
+    # Bot API 10.0 guest mode: answer users in chats the bot is not a member of.
+    guest_mode: bool = False
+    # Maximum number of earlier chat messages an ``<n>`` prefix may attach.
+    chat_history_limit: int = 20
     # Opt in to Bot API 10.1 sendRichMessage for richer markdown rendering.
     rich_messages: bool = False
     stream_edit_interval: float = Field(default=_STREAM_EDIT_INTERVAL_DEFAULT, ge=0.1)
@@ -598,6 +639,10 @@ class TelegramChannel(BaseChannel):
         self._compaction_notices: dict[tuple[str, str], int] = {}
         self._inbound_buffers: dict[str, list[_QueuedTelegramUpdate]] = {}
         self._inbound_workers: dict[str, asyncio.Task[None]] = {}
+        # Passive per-chat history used by the ``<n> <query>`` prefix.
+        self._chat_history: dict[str, deque[tuple[str, str]]] = {}
+        # chat_id -> (guest_query_id, monotonic deadline) for open guest summons.
+        self._pending_guest: dict[str, tuple[str, float]] = {}
         self._rich_send_disabled: bool = False  # Latch off if Bot API < 10.1
         self._last_poll_ok: float = 0.0  # monotonic time of last getUpdates round trip
         self._app_ready = asyncio.Event()  # cleared while the app is being rebuilt
@@ -749,10 +794,15 @@ class TelegramChannel(BaseChannel):
 
         if self.config.inline_keyboards:
             self._app.add_handler(CallbackQueryHandler(self._on_callback_query))
-            allowed_updates = ["message", "callback_query"]
             self.logger.debug("inline keyboards enabled")
-        else:
-            allowed_updates = ["message"]
+
+        allowed_updates = ["message"]
+        if self.config.inline_keyboards:
+            allowed_updates.append("callback_query")
+        if self.config.guest_mode:
+            self._app.add_handler(_GuestMessageHandler(self._on_guest_message))
+            allowed_updates.append("guest_message")
+            self.logger.debug("guest mode enabled")
 
         if self.config.mode == "webhook":
             self.logger.info("Starting bot (webhook mode)...")
@@ -1064,15 +1114,19 @@ class TelegramChannel(BaseChannel):
         thread_kwargs: dict[str, int],
     ) -> None:
         app = self._require_app()
-        chunks = _split_telegram_markdown_html_chunks(buf.text, TELEGRAM_HTML_MAX_LEN)
+        chunks = _split_telegram_markdown_html_chunks(buf.text, TELEGRAM_HTML_MAX_LEN - 512) or [
+            ("", "")
+        ]
         for index, (markdown, _) in enumerate(chunks[:-1]):
             await self._send_text(chat_id, markdown, thread_kwargs=thread_kwargs)
             buf.text = "\n".join(markdown for markdown, _ in chunks[index + 1:])
         tail = chunks[-1][0]
+        progress = "\n\n".join(line for line in buf.progress if line)
+        posted = f"{progress}\n\n{tail}" if progress else tail
         sent = await self._call_with_retry(
             app.bot.send_message,
             chat_id=chat_id,
-            text=_strip_md_block(tail),
+            text=_strip_md_block(posted),
             **thread_kwargs,
         )
         buf.text = tail
@@ -1095,6 +1149,22 @@ class TelegramChannel(BaseChannel):
             raise ChannelNotReadyError("Telegram bot not running")
 
         progress_event = msg.event if isinstance(msg.event, ProgressEvent) else None
+
+        guest_open = self._guest_pending(msg.chat_id) is not None
+        if guest_open and isinstance(msg.event, ContextCompactionEvent):
+            # A guest bot posts exactly one message: notices have nowhere to go.
+            return
+        if progress_event is not None:
+            if await self._maybe_render_live_progress(msg):
+                return
+            if guest_open:
+                return
+        elif guest_open:
+            guest_query_id = self._guest_pending(msg.chat_id)
+            if guest_query_id is not None:
+                self._pending_guest.pop(msg.chat_id, None)
+                await self._guest_post(msg.content, guest_query_id)
+                return
 
         if progress_event is None:
             self._stop_typing(msg.chat_id)
@@ -1218,6 +1288,29 @@ class TelegramChannel(BaseChannel):
                     render_as_blockquote=render_as_blockquote,
                     reply_markup=reply_markup if is_last else None,
                 )
+
+    async def _maybe_render_live_progress(self, msg: OutboundMessage) -> bool:
+        """Fold a progress/tool hint into the live message instead of posting it.
+
+        One message is posted, then edited: ``result1`` -> ``result2`` -> the
+        final answer. Only engaged for turns that stream, so non-streaming
+        deliveries keep the standalone progress message.
+        """
+        if not self.supports_streaming or not msg.content:
+            return False
+        buf = self._stream_bufs.get(msg.chat_id)
+        if buf is None and msg.metadata.get("_wants_stream") is not True:
+            return False
+        buf = buf or _StreamBuf()
+        self._stream_bufs[msg.chat_id] = buf
+        line = _strip_md_block(msg.content).strip()
+        if not line:
+            return True
+        if not buf.progress or buf.progress[-1] != line:
+            buf.progress.append(line)
+            del buf.progress[:-4]
+        await self._render_live_buf(msg.chat_id, buf)
+        return True
 
     async def _call_with_retry(
         self,
@@ -1355,7 +1448,20 @@ class TelegramChannel(BaseChannel):
             stream_end = False
         if stream_end:
             buf = self._stream_bufs.get(chat_id)
-            if not buf or not buf.text or (buf.message_id is None and buf.draft_id is None):
+            guest_query_id = self._guest_pending(chat_id)
+            if guest_query_id is not None and (buf is None or buf.inline_message_id is None):
+                # Single-answer guest turn: nothing was streamed yet.
+                final_text = (delta or (buf.text if buf else "")).strip()
+                self._pending_guest.pop(chat_id, None)
+                self._stream_bufs.pop(chat_id, None)
+                if final_text:
+                    await self._guest_post(final_text, guest_query_id)
+                return
+            if not buf or not buf.text or (
+                buf.message_id is None
+                and buf.draft_id is None
+                and buf.inline_message_id is None
+            ):
                 return
             if stream_id is not None and buf.stream_id is not None and buf.stream_id != stream_id:
                 return
@@ -1367,6 +1473,16 @@ class TelegramChannel(BaseChannel):
             if message_thread_id := meta.get("message_thread_id"):
                 thread_kwargs["message_thread_id"] = message_thread_id
             raw_text = buf.text
+
+            if buf.inline_message_id is not None:
+                # Guest turn: the posted message is edited in place; a guest bot
+                # cannot post a second message into that chat.
+                self._pending_guest.pop(chat_id, None)
+                try:
+                    await self._guest_edit(buf.inline_message_id, raw_text)
+                finally:
+                    self._stream_bufs.pop(chat_id, None)
+                return
 
             if buf.draft_id is not None:
                 rich_chunks = _split_telegram_markdown(raw_text, TELEGRAM_RICH_MAX_LEN)
@@ -1463,9 +1579,16 @@ class TelegramChannel(BaseChannel):
         rich_draft_allowed = (
             self._rich_streaming_enabled() and meta.get("is_group") is False
         )
-        if buf.message_id is None and buf.draft_id is None:
+        if buf.message_id is None and buf.draft_id is None and buf.inline_message_id is None:
+            guest_query_id = self._guest_pending(chat_id)
+            if guest_query_id is not None:
+                buf.inline_message_id = await self._guest_post(
+                    _strip_md_block(self._stream_display_text(buf)), guest_query_id,
+                )
+                buf.last_edit = now
+                return
             try:
-                if rich_draft_allowed and len(buf.text) <= TELEGRAM_RICH_MAX_LEN:
+                if rich_draft_allowed and not buf.progress and len(buf.text) <= TELEGRAM_RICH_MAX_LEN:
                     buf.draft_id = self._new_rich_draft_id()
                     if not await self._try_send_rich_draft(
                         int_chat_id,
@@ -1521,7 +1644,16 @@ class TelegramChannel(BaseChannel):
                     )
                     buf.last_edit = now
                     return
-                preview = _strip_md_block(buf.text)
+                if buf.inline_message_id is not None:
+                    if (now - buf.last_edit) < _GUEST_STREAM_MIN_INTERVAL:
+                        return
+                    await self._guest_edit(
+                        buf.inline_message_id,
+                        _strip_md_block(self._stream_display_text(buf)),
+                    )
+                    buf.last_edit = now
+                    return
+                preview = _strip_md_block(self._stream_display_text(buf))
                 await self._call_with_retry(
                     app.bot.edit_message_text,
                     chat_id=int_chat_id, message_id=buf.message_id,
@@ -1840,6 +1972,254 @@ class TelegramChannel(BaseChannel):
         if len(self._message_threads) > 1000:
             self._message_threads.pop(next(iter(self._message_threads)))
 
+    # --- passive chat history, ``<n>`` prefix, guest mode --------------------
+
+    def _history_capacity(self) -> int:
+        return max(50, int(self.config.chat_history_limit) * 2)
+
+    def _buffer_chat_message(self, message: Message, user: User) -> None:
+        """Remember a group message for a later ``<n> <query>`` request.
+
+        Passive by design: no LLM calls, no replies, bounded per chat. Group
+        messages reach this point only when the bot can read them (privacy mode
+        off or bot is an admin).
+        """
+        chat = getattr(message, "chat", None)
+        if chat is None or getattr(chat, "type", "private") == "private":
+            return
+        text = (message.text or message.caption or "").strip()
+        if not text:
+            return
+        chat_id = str(getattr(chat, "id", "") or "")
+        if not chat_id:
+            return
+        capacity = self._history_capacity()
+        buf = self._chat_history.get(chat_id)
+        if buf is None or buf.maxlen != capacity:
+            buf = deque(buf or (), maxlen=capacity)
+            self._chat_history[chat_id] = buf
+        label = f"@{user.username}" if user.username else (user.first_name or str(user.id))
+        buf.append((label, text[:500]))
+
+    def _format_chat_history(self, chat_id: str, count: int) -> str | None:
+        buf = self._chat_history.get(chat_id)
+        if not buf or count <= 0:
+            return None
+        count = min(count, int(self.config.chat_history_limit), len(buf))
+        if count <= 0:
+            return None
+        lines = [f"{label}: {text}" for label, text in list(buf)[-count:]]
+        return (
+            f"[Последние {count} сообщений этого чата до твоего вызова]\n"
+            + "\n".join(lines)
+        )
+
+    @staticmethod
+    def _split_history_prefix(text: str) -> tuple[int, str]:
+        """Split an optional leading ``<n>`` history request from the query."""
+        match = re.match(r"^\s*(\d{1,3})\s+(.*)$", text, re.S)
+        if match is None:
+            return 0, text.strip()
+        return int(match.group(1)), match.group(2).strip()
+
+    def _strip_bot_mention(self, text: str) -> str:
+        if not text or not self._bot_username:
+            return text.strip()
+        pattern = rf"@{re.escape(self._bot_username)}(?![A-Za-z0-9_])"
+        return re.sub(pattern, " ", text, flags=re.IGNORECASE).strip()
+
+    @staticmethod
+    def _stream_display_text(buf: "_StreamBuf") -> str:
+        parts = [line for line in buf.progress if line]
+        if buf.text.strip():
+            parts.append(buf.text)
+        return "\n\n".join(parts) if parts else buf.text
+
+    def _guest_pending(self, chat_id: str) -> str | None:
+        pending = self._pending_guest.get(chat_id)
+        if pending is None:
+            return None
+        guest_query_id, deadline = pending
+        if time.monotonic() > deadline:
+            self._pending_guest.pop(chat_id, None)
+            self.logger.debug("Guest query for {} expired before the reply", chat_id)
+            return None
+        return guest_query_id
+
+    async def _guest_post(self, text: str, guest_query_id: str) -> str | None:
+        """Post the single allowed guest reply; returns its inline message id."""
+        app = self._require_app()
+        body = (text or "").strip() or "…"
+        title = (body.splitlines()[0][:64] if body.splitlines() else "…") or "…"
+        article_id = f"g{time.time_ns()}"
+        try:
+            html = _markdown_to_telegram_html(body)[:TELEGRAM_MAX_MESSAGE_LEN]
+        except Exception:
+            html = ""
+        content = (
+            InputTextMessageContent(message_text=html, parse_mode="HTML")
+            if html
+            else InputTextMessageContent(message_text=body[:TELEGRAM_MAX_MESSAGE_LEN])
+        )
+        try:
+            sent = await self._call_with_retry(
+                app.bot.answer_guest_query,
+                guest_query_id=guest_query_id,
+                result=InlineQueryResultArticle(
+                    id=article_id, title=title, input_message_content=content,
+                ),
+            )
+        except BadRequest as e:
+            self.logger.warning("Guest reply HTML failed, retrying as plain text: {}", e)
+            sent = await self._call_with_retry(
+                app.bot.answer_guest_query,
+                guest_query_id=guest_query_id,
+                result=InlineQueryResultArticle(
+                    id=article_id,
+                    title=title,
+                    input_message_content=InputTextMessageContent(
+                        message_text=body[:TELEGRAM_MAX_MESSAGE_LEN],
+                    ),
+                ),
+            )
+        return getattr(sent, "inline_message_id", None)
+
+    async def _guest_edit(self, inline_message_id: str, text: str) -> None:
+        app = self._require_app()
+        body = (text or "").strip() or "…"
+        try:
+            html = _markdown_to_telegram_html(body)[:TELEGRAM_MAX_MESSAGE_LEN]
+            await self._call_with_retry(
+                app.bot.edit_message_text,
+                inline_message_id=inline_message_id,
+                text=html,
+                parse_mode="HTML",
+            )
+        except BadRequest as e:
+            if self._is_not_modified_error(e):
+                return
+            await self._call_with_retry(
+                app.bot.edit_message_text,
+                inline_message_id=inline_message_id,
+                text=body[:TELEGRAM_MAX_MESSAGE_LEN],
+            )
+
+    async def _on_guest_message(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE,
+    ) -> None:
+        message = update.guest_message
+        if message is None:
+            return
+        try:
+            await self._process_guest_message(message)
+        except Exception as e:
+            self.logger.warning("Guest summon handling failed: {}", e)
+
+    @staticmethod
+    def _guest_chat_id(message: Message) -> str | None:
+        chat = getattr(message, "chat", None)
+        if chat is not None and getattr(chat, "id", None) is not None:
+            return str(chat.id)
+        caller_chat = getattr(message, "guest_bot_caller_chat", None)
+        if caller_chat is not None and getattr(caller_chat, "id", None) is not None:
+            return str(caller_chat.id)
+        return None
+
+    async def _process_guest_message(self, message: Message) -> None:
+        """Handle a guest summon in a chat the bot is not a member of."""
+        caller = getattr(message, "guest_bot_caller_user", None)
+        guest_query_id = getattr(message, "guest_query_id", None)
+        if caller is None or not guest_query_id:
+            return
+        sender_id = self._sender_id(caller)
+        if not self.is_allowed(sender_id):
+            return
+        chat_id = self._guest_chat_id(message)
+        if chat_id is None:
+            return
+
+        text = self._strip_bot_mention(message.text or message.caption or "")
+        wanted, query = self._split_history_prefix(text)
+        parts: list[str] = []
+        if wanted:
+            history = self._format_chat_history(chat_id, wanted)
+            if history:
+                parts.append(history)
+        reply_ctx = await self._extract_reply_context(message)
+        if reply_ctx:
+            parts.append(reply_ctx)
+        parts.append(query or "Ответь на контекст выше.")
+        content = "\n\n".join(parts)
+
+        metadata: dict[str, Any] = {
+            "message_id": message.message_id,
+            "user_id": caller.id,
+            "username": caller.username,
+            "first_name": caller.first_name,
+            "is_group": True,
+            "guest": True,
+            "guest_query_id": guest_query_id,
+            "_wants_stream": True,
+        }
+
+        self._pending_guest[chat_id] = (
+            guest_query_id,
+            time.monotonic() + _GUEST_QUERY_TTL_S,
+        )
+        self.logger.debug("Guest summon in {} from {}", chat_id, sender_id)
+        try:
+            await self._handle_message(
+                sender_id=sender_id,
+                chat_id=chat_id,
+                content=content,
+                metadata=metadata,
+                session_key=self._derive_topic_session_key(message),
+                is_dm=False,
+            )
+        except Exception:
+            self._pending_guest.pop(chat_id, None)
+            raise
+
+    async def _render_live_buf(self, chat_id: str, buf: "_StreamBuf") -> None:
+        """Post or edit the single live message holding progress and answer."""
+        text = _strip_md_block(self._stream_display_text(buf))
+        if not text.strip():
+            return
+        now = time.monotonic()
+        if buf.inline_message_id is not None:
+            if (now - buf.last_edit) < _GUEST_STREAM_MIN_INTERVAL:
+                return
+            await self._guest_edit(buf.inline_message_id, text)
+            buf.last_edit = now
+            return
+        guest_query_id = self._guest_pending(chat_id)
+        if guest_query_id is not None:
+            buf.inline_message_id = await self._guest_post(text, guest_query_id)
+            buf.last_edit = now
+            return
+        if buf.message_id is None:
+            try:
+                await self._start_legacy_stream(int(chat_id), buf, {})
+            except Exception as e:
+                self.logger.warning("Live progress initial send failed: {}", e)
+                return
+            buf.last_edit = now
+            return
+        if (now - buf.last_edit) < self.config.stream_edit_interval:
+            return
+        app = self._require_app()
+        try:
+            await self._call_with_retry(
+                app.bot.edit_message_text,
+                chat_id=int(chat_id),
+                message_id=buf.message_id,
+                text=text,
+            )
+            buf.last_edit = now
+        except Exception as e:
+            if not self._is_not_modified_error(e):
+                self.logger.debug("Live progress edit failed for {}: {}", chat_id, e)
+
     @staticmethod
     def _queue_key_for_message(message: Message) -> str:
         """Return the final nanobot session key used for ordered Telegram ingress."""
@@ -1956,6 +2336,9 @@ class TelegramChannel(BaseChannel):
             return
         chat_id = message.chat_id
         sender_id = self._sender_id(user)
+        # Passive history first: it must include unpaired senders, and reading
+        # is not reacting.
+        self._buffer_chat_message(message, user)
         if not self.is_allowed(sender_id):
             await self._send_pairing_code_if_private(sender_id, message, user)
             return
@@ -1964,11 +2347,22 @@ class TelegramChannel(BaseChannel):
         if not await self._is_group_message_for_bot(message):
             return
 
+        history_prefix: str | None = None
+        text_for_model: str | None = message.text
+        if message.chat.type != "private" and message.text:
+            # In groups the summon is a bare mention: ``@bot <n> <query>``.
+            stripped = self._strip_bot_mention(message.text)
+            if stripped != message.text.strip():
+                wanted, query = self._split_history_prefix(stripped)
+                text_for_model = query
+                if wanted:
+                    history_prefix = self._format_chat_history(str(chat_id), wanted)
+
         content_parts: list[str] = []
         media_paths: list[str] = []
 
-        if message.text:
-            content_parts.append(message.text)
+        if text_for_model:
+            content_parts.append(text_for_model)
         if message.caption:
             content_parts.append(message.caption)
 
@@ -1996,6 +2390,8 @@ class TelegramChannel(BaseChannel):
             if tag:
                 content_parts.insert(0, tag)
         content = "\n".join(content_parts) if content_parts else "[empty message]"
+        if history_prefix:
+            content = f"{history_prefix}\n\n{content}"
 
         self.logger.debug("message from {}: {}...", sender_id, content[:50])
 

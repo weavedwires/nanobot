@@ -345,10 +345,12 @@ class BaseChannel(ABC):
                     code, sender_id, chat_id,
                 )
             else:
-                self.logger.warning(
-                    "Access denied for sender {}. "
-                    "Add them to allowFrom list in config to grant access.",
+                # Groups are silently ignored: pairing happens in DMs only, and
+                # a chat the bot merely sits in must not leak denials to logs.
+                self.logger.debug(
+                    "Ignoring message from unauthorized sender {} in chat {} (group traffic is silent)",
                     sender_id,
+                    chat_id,
                 )
             return
 
