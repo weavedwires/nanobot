@@ -5,7 +5,7 @@ import re
 import time
 import unicodedata
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, TypeAlias, TypeVar, cast
@@ -453,9 +453,6 @@ class _StreamBuf:
     # Guest mode: the message is posted once via answerGuestQuery and then
     # edited by inline_message_id.
     inline_message_id: str | None = None
-    # Progress lines (tool hints, "смотрю…") shown above the live answer and
-    # replaced by the final answer when the turn ends.
-    progress: list[str] = field(default_factory=list)
 
 
 class _GuestMessageHandler(BaseHandler):
@@ -1128,8 +1125,7 @@ class TelegramChannel(BaseChannel):
             await self._send_text(chat_id, markdown, thread_kwargs=thread_kwargs)
             buf.text = "\n".join(markdown for markdown, _ in chunks[index + 1:])
         tail = chunks[-1][0]
-        progress = "\n\n".join(line for line in buf.progress if line)
-        posted = f"{progress}\n\n{tail}" if progress else tail
+        posted = tail
         sent = await self._call_with_retry(
             app.bot.send_message,
             chat_id=chat_id,
@@ -1158,15 +1154,11 @@ class TelegramChannel(BaseChannel):
         progress_event = msg.event if isinstance(msg.event, ProgressEvent) else None
 
         guest_open = self._guest_pending(msg.chat_id) is not None
-        if guest_open and isinstance(msg.event, ContextCompactionEvent):
-            # A guest bot posts exactly one message: notices have nowhere to go.
-            return
-        if progress_event is not None:
-            if await self._maybe_render_live_progress(msg):
+        if guest_open:
+            # A guest bot posts exactly one message: notices and tool hints have
+            # nowhere to go, and progress lines are not used in guest chats.
+            if progress_event is not None or isinstance(msg.event, ContextCompactionEvent):
                 return
-            if guest_open:
-                return
-        elif guest_open:
             guest_query_id = self._guest_pending(msg.chat_id)
             if guest_query_id is not None:
                 self._pending_guest.pop(msg.chat_id, None)
@@ -1299,29 +1291,6 @@ class TelegramChannel(BaseChannel):
                 if sent_id is not None:
                     last_message_id = sent_id
             self._record_outgoing(msg.chat_id, last_message_id, text, msg.metadata)
-
-    async def _maybe_render_live_progress(self, msg: OutboundMessage) -> bool:
-        """Fold a progress/tool hint into the live message instead of posting it.
-
-        One message is posted, then edited: ``result1`` -> ``result2`` -> the
-        final answer. Only engaged for turns that stream, so non-streaming
-        deliveries keep the standalone progress message.
-        """
-        if not self.supports_streaming or not msg.content:
-            return False
-        buf = self._stream_bufs.get(msg.chat_id)
-        if buf is None and msg.metadata.get("_wants_stream") is not True:
-            return False
-        buf = buf or _StreamBuf()
-        self._stream_bufs[msg.chat_id] = buf
-        line = _strip_md_block(msg.content).strip()
-        if not line:
-            return True
-        if not buf.progress or buf.progress[-1] != line:
-            buf.progress.append(line)
-            del buf.progress[:-4]
-        await self._render_live_buf(msg.chat_id, buf)
-        return True
 
     async def _call_with_retry(
         self,
@@ -1599,12 +1568,12 @@ class TelegramChannel(BaseChannel):
                 if not self.config.guest_streaming:
                     return
                 buf.inline_message_id = await self._guest_post(
-                    _strip_md_block(self._stream_display_text(buf)), guest_query_id,
+                    _strip_md_block(buf.text), guest_query_id,
                 )
                 buf.last_edit = now
                 return
             try:
-                if rich_draft_allowed and not buf.progress and len(buf.text) <= TELEGRAM_RICH_MAX_LEN:
+                if rich_draft_allowed and len(buf.text) <= TELEGRAM_RICH_MAX_LEN:
                     buf.draft_id = self._new_rich_draft_id()
                     if not await self._try_send_rich_draft(
                         int_chat_id,
@@ -1665,11 +1634,11 @@ class TelegramChannel(BaseChannel):
                         return
                     await self._guest_edit(
                         buf.inline_message_id,
-                        _strip_md_block(self._stream_display_text(buf)),
+                        _strip_md_block(buf.text),
                     )
                     buf.last_edit = now
                     return
-                preview = _strip_md_block(self._stream_display_text(buf))
+                preview = _strip_md_block(buf.text)
                 await self._call_with_retry(
                     app.bot.edit_message_text,
                     chat_id=int_chat_id, message_id=buf.message_id,
@@ -2060,13 +2029,6 @@ class TelegramChannel(BaseChannel):
         pattern = rf"@{re.escape(self._bot_username)}(?![A-Za-z0-9_])"
         return re.sub(pattern, " ", text, flags=re.IGNORECASE).strip()
 
-    @staticmethod
-    def _stream_display_text(buf: "_StreamBuf") -> str:
-        parts = [line for line in buf.progress if line]
-        if buf.text.strip():
-            parts.append(buf.text)
-        return "\n\n".join(parts) if parts else buf.text
-
     def _guest_pending(self, chat_id: str) -> str | None:
         pending = self._pending_guest.get(chat_id)
         if pending is None:
@@ -2211,48 +2173,6 @@ class TelegramChannel(BaseChannel):
         except Exception:
             self._pending_guest.pop(chat_id, None)
             raise
-
-    async def _render_live_buf(self, chat_id: str, buf: "_StreamBuf") -> None:
-        """Post or edit the single live message holding progress and answer."""
-        text = _strip_md_block(self._stream_display_text(buf))
-        if not text.strip():
-            return
-        now = time.monotonic()
-        if buf.inline_message_id is not None:
-            if (now - buf.last_edit) < _GUEST_STREAM_MIN_INTERVAL:
-                return
-            await self._guest_edit(buf.inline_message_id, text)
-            buf.last_edit = now
-            return
-        guest_query_id = self._guest_pending(chat_id)
-        if guest_query_id is not None:
-            if not self.config.guest_streaming:
-                return
-            buf.inline_message_id = await self._guest_post(text, guest_query_id)
-            buf.last_edit = now
-            return
-        if buf.message_id is None:
-            try:
-                await self._start_legacy_stream(int(chat_id), buf, {})
-            except Exception as e:
-                self.logger.warning("Live progress initial send failed: {}", e)
-                return
-            buf.last_edit = now
-            return
-        if (now - buf.last_edit) < self.config.stream_edit_interval:
-            return
-        app = self._require_app()
-        try:
-            await self._call_with_retry(
-                app.bot.edit_message_text,
-                chat_id=int(chat_id),
-                message_id=buf.message_id,
-                text=text,
-            )
-            buf.last_edit = now
-        except Exception as e:
-            if not self._is_not_modified_error(e):
-                self.logger.debug("Live progress edit failed for {}: {}", chat_id, e)
 
     @staticmethod
     def _queue_key_for_message(message: Message) -> str:

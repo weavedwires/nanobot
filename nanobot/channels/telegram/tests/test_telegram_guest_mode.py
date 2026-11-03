@@ -272,40 +272,9 @@ async def test_guest_final_answer_uses_answer_guest_query(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_live_progress_reuses_one_message(tmp_path) -> None:
+async def test_stream_end_writes_final_answer(tmp_path) -> None:
     channel = _channel(tmp_path / "history.sqlite3")
-    metadata = {"_wants_stream": True}
-    first = OutboundMessage(
-        channel="telegram",
-        chat_id="-100123",
-        content="Смотрю погоду",
-        metadata=dict(metadata),
-        event=ProgressEvent(content="Смотрю погоду", tool_hint=True),
-    )
-    second = OutboundMessage(
-        channel="telegram",
-        chat_id="-100123",
-        content="Считаю ветер",
-        metadata=dict(metadata),
-        event=ProgressEvent(content="Считаю ветер", tool_hint=True),
-    )
-
-    assert await channel._maybe_render_live_progress(first) is True
-    bot = channel._app.bot
-    assert len(bot.sent) == 1
-
-    channel._stream_bufs["-100123"].last_edit = 0.0
-    assert await channel._maybe_render_live_progress(second) is True
-    assert len(bot.sent) == 1
-    assert len(bot.edits) == 1
-    assert "Смотрю погоду" in bot.edits[0]["text"]
-    assert "Считаю ветер" in bot.edits[0]["text"]
-
-
-@pytest.mark.asyncio
-async def test_stream_end_replaces_progress_with_final_answer(tmp_path) -> None:
-    channel = _channel(tmp_path / "history.sqlite3")
-    buf = _StreamBuf(text="Ответ", message_id=5, progress=["Смотрю погоду"])
+    buf = _StreamBuf(text="Ответ", message_id=5)
     channel._stream_bufs["-100123"] = buf
 
     await channel.send_delta(
@@ -316,3 +285,22 @@ async def test_stream_end_replaces_progress_with_final_answer(tmp_path) -> None:
     assert bot.edits[-1]["text"] == "Ответ"
     assert "-100123" not in channel._stream_bufs
     assert channel._history.recent(-100123, 1) == [("@nanobot_test", "Ответ")]
+
+@pytest.mark.asyncio
+async def test_private_chat_progress_stays_a_separate_message(tmp_path) -> None:
+    channel = _channel(tmp_path / "history.sqlite3")
+    msg = OutboundMessage(
+        channel="telegram",
+        chat_id="5349292657",
+        content="Смотрю погоду",
+        metadata={"_wants_stream": True, "is_group": False, "message_thread_id": 806432},
+        event=ProgressEvent(content="Смотрю погоду", tool_hint=True),
+    )
+
+    await channel.send(msg)
+
+    bot = channel._app.bot
+    assert len(bot.sent) == 1
+    assert bot.sent[0]["message_thread_id"] == 806432
+    assert bot.edits == []
+    assert channel._stream_bufs == {}
