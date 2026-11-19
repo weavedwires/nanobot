@@ -1,6 +1,7 @@
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false
 
 import difflib
+import fnmatch
 import hashlib
 import mimetypes
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ class _FsTool(Tool):
         extra_read_allowed_dirs: list[Path] | None = None,
         extra_write_allowed_dirs: list[Path] | None = None,
         extra_write_allowed_files: list[Path] | None = None,
+        write_exclude_globs: list[str] | None = None,
         file_states: FileStates | None = None,
         restrict_to_workspace: bool | None = None,
         sandbox_restricts_workspace: bool = False,
@@ -64,6 +66,7 @@ class _FsTool(Tool):
         self._extra_read_allowed_files = list(extra_read_allowed_files or [])
         self._extra_write_allowed_dirs = list(extra_write_allowed_dirs or [])
         self._extra_write_allowed_files = list(extra_write_allowed_files or [])
+        self._write_exclude_globs = list(write_exclude_globs or [])
         self._restrict_to_workspace = (
             bool(restrict_to_workspace)
             if restrict_to_workspace is not None
@@ -175,13 +178,32 @@ class _FsTool(Tool):
             extra_files_require_allowed_root=True,
         )
 
+    def _reject_excluded_write(self, resolved: Path) -> None:
+        """Deny writes matching a protected glob (journal, cursors, account state)."""
+        if not self._write_exclude_globs:
+            return
+        candidates = [resolved.as_posix()]
+        if self._workspace is not None:
+            try:
+                workspace = Path(self._workspace).expanduser().resolve(strict=False)
+                candidates.append(resolved.relative_to(workspace).as_posix())
+            except (OSError, RuntimeError, ValueError):
+                pass
+        for pattern in self._write_exclude_globs:
+            if any(fnmatch.fnmatchcase(candidate, pattern) for candidate in candidates):
+                raise PermissionError(
+                    f"Write denied: {resolved} matches protected pattern {pattern!r}",
+                )
+
     def _resolve_write(self, path: str) -> Path:
-        return self._resolve_with_extra(
+        resolved = self._resolve_with_extra(
             path,
             self._extra_write_allowed_dirs,
             self._extra_write_allowed_files,
             include_media_dir=False,
         )
+        self._reject_excluded_write(resolved)
+        return resolved
 
     def _resolve(self, path: str) -> Path:
         return self._resolve_read(path)

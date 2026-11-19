@@ -158,6 +158,10 @@ class GitStore:
             raise GitStoreError(f"Git auto-commit failed: {message}") from exc
 
 
+    def set_tracked_files(self, tracked_files: list[str]) -> None:
+        """Replace the tracked memory file set (topic dossiers come and go)."""
+        self._tracked_files = list(tracked_files)
+
     def _staging_paths(self, *paths: str) -> list[str]:
         return [str((self._workspace / path).absolute()) for path in paths]
 

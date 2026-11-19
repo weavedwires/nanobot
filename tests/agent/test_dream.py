@@ -106,15 +106,13 @@ class TestBuildDreamPrompt:
         prompt, _ = result
         assert prompt.startswith(store.default_dream_prompt() + "\n\n## Conversation History\n")
 
-    def test_truncates_long_entries_at_1000_chars(self, store):
+    def test_keeps_long_entries_intact(self, store):
         long_content = "x" * 2000
         store.append_history(long_content)
         result = store.build_dream_prompt()
         assert result is not None
         prompt, _ = result
-        assert long_content not in prompt
-        assert "x" * 1000 in prompt
-        assert "x" * 1001 not in prompt
+        assert long_content in prompt
 
     def test_batches_oldest_unprocessed_entries_first(self, store):
         for i in range(25):
@@ -260,6 +258,74 @@ class TestDreamTools:
         assert target.read_text(encoding="utf-8").startswith("---\nname: demo")
 
     @pytest.mark.asyncio
+    async def test_dream_can_write_topic_dossier_in_memory_dir(self, store):
+        tools = store.build_dream_tools()
+        target = store.memory_dir / "paz-avtodom.md"
+
+        result = await tools.execute(
+            "write_file",
+            {
+                "path": "memory/paz-avtodom.md",
+                "content": "# Автодом на базе ПАЗ\n\nДетали ресёрча.\n",
+            },
+        )
+
+        assert "Successfully wrote" in result, result
+        assert "Детали ресёрча" in target.read_text(encoding="utf-8")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "memory/history.jsonl",
+            "memory/history.jsonl.bak-20260101-000000",
+            "memory/.cursor",
+            "memory/.dream_cursor",
+            "memory/accounts/account.db",
+        ],
+    )
+    async def test_dream_cannot_write_journal_or_cursor_state(self, store, path):
+        tools = store.build_dream_tools()
+
+        result = await tools.execute("write_file", {"path": path, "content": "corrupt"})
+
+        assert "Write denied" in result, result
+        assert not (store.workspace / path).exists()
+
+    @pytest.mark.asyncio
+    async def test_dream_cannot_edit_journal_via_patch(self, store):
+        store.append_history("keep me")
+        original = store.history_file.read_text(encoding="utf-8")
+        tools = store.build_dream_tools()
+
+        result = await tools.execute(
+            "apply_patch",
+            {
+                "edits": [
+                    {
+                        "path": "memory/history.jsonl",
+                        "action": "replace",
+                        "old_text": "keep me",
+                        "new_text": "dropped",
+                    }
+                ]
+            },
+        )
+
+        assert "Write denied" in result or "Error" in result, result
+        assert store.history_file.read_text(encoding="utf-8") == original
+
+    def test_dream_content_paths_follow_dossiers(self, store):
+        assert store.dream_content_paths() == ["SOUL.md", "USER.md", "memory/MEMORY.md"]
+
+        (store.memory_dir / "paz-avtodom.md").write_text("# ПАЗ\n", encoding="utf-8")
+
+        paths = store.dream_content_paths()
+        assert "memory/paz-avtodom.md" in paths
+        assert "memory/.dream_cursor" not in paths
+        assert "memory/paz-avtodom.md" in store.git._tracked_files
+
+    @pytest.mark.asyncio
     async def test_dream_tools_keep_internal_write_scope_under_full_access(self, store):
         tools = store.build_dream_tools()
         scope = default_workspace_scope(store.workspace, restrict_to_workspace=False)
@@ -329,9 +395,12 @@ class TestDreamTools:
             },
         )
 
-        assert "outside allowed directory" in history_result
-        assert "outside allowed directory" in cursor_result
-        assert "outside allowed directory" in history_write_result
+        assert "outside allowed directory" in history_result or "Write denied" in history_result
+        assert "outside allowed directory" in cursor_result or "Write denied" in cursor_result
+        assert (
+            "outside allowed directory" in history_write_result
+            or "Write denied" in history_write_result
+        )
         assert store.history_file.read_text(encoding="utf-8") == "before\n"
         assert store._dream_cursor_file.read_text(encoding="utf-8") == "1"
 
@@ -361,8 +430,8 @@ class TestDreamTools:
             },
         )
 
-        assert "outside allowed directory" in memory_result
-        assert "outside allowed directory" in user_result
+        assert "outside allowed directory" in memory_result or "Write denied" in memory_result
+        assert "outside allowed directory" in user_result or "Write denied" in user_result
         assert not memory_child.exists()
         assert not user_child.exists()
 

@@ -86,7 +86,27 @@ class MemoryStore:
 
     @property
     def git(self) -> GitStore:
+        # Topic dossiers are discovered on disk, so refresh the tracked set here:
+        # every consumer (diff, commit, revert, log) then sees the current files.
+        self._git.set_tracked_files(self._git_tracked_paths())
         return self._git
+
+    def _git_tracked_paths(self) -> list[str]:
+        """Tracked memory files: the durable trio plus every topic dossier."""
+        paths = ["SOUL.md", "USER.md", "memory/MEMORY.md", "memory/.dream_cursor"]
+        for path in sorted(self.memory_dir.glob("*.md")):
+            rel = path.relative_to(self.workspace).as_posix()
+            if rel not in paths:
+                paths.append(rel)
+        return paths
+
+    def dream_content_paths(self) -> list[str]:
+        """Files whose real delta grounds Dream commit messages.
+
+        Deliberately excludes ``memory/.dream_cursor`` so progress bookkeeping
+        never appears as a durable-memory edit in the audit record.
+        """
+        return [p for p in self._git_tracked_paths() if p != "memory/.dream_cursor"]
 
 
     @staticmethod
@@ -518,7 +538,7 @@ class MemoryStore:
 
         batch = entries[:max_entries]
         history_text = "\n".join(
-            f"[{e['timestamp']}] {truncate_text(e['content'], 1000)}"
+            f"[{e['timestamp']}] {e['content']}"
             for e in batch
         )
         template = self._dream_template()
@@ -533,7 +553,7 @@ class MemoryStore:
         """
         if not self._git.is_initialized():
             return ""
-        return self._git.summarize_working_tree(list(self._DREAM_CONTENT_PATHS))
+        return self._git.summarize_working_tree(self.dream_content_paths())
 
     def build_dream_tools(self) -> ToolRegistry:
         """Build the restricted tool registry used by Dream runs."""
@@ -552,6 +572,21 @@ class MemoryStore:
         extra_read = [BUILTIN_SKILLS_DIR] if BUILTIN_SKILLS_DIR.exists() else None
         editable_files = [self.memory_file, self.soul_file, self.user_file]
 
+        # Topic dossiers: Dream may split a bulky subject into memory/<topic>.md and
+        # leave a one-line reference in MEMORY.md. The journal, cursors and account
+        # state live in the same directory, so they are excluded by glob.
+        dossier_dir = self.memory_dir
+        memory_prefix = dossier_dir.name
+        write_exclude_globs = [
+            f"{memory_prefix}/history.jsonl*",
+            f"{memory_prefix}/.cursor",
+            f"{memory_prefix}/.dream_cursor",
+            f"{memory_prefix}/accounts/*",
+            # Canonical files stay files: never let a dossier turn MEMORY.md into a dir.
+            f"{memory_prefix}/MEMORY.md/*",
+        ]
+        write_dirs = [skills_dir, dossier_dir]
+
         tools.register(ReadFileTool(
             workspace=workspace,
             allowed_dir=workspace,
@@ -561,19 +596,25 @@ class MemoryStore:
         tools.register(EditFileTool(
             workspace=workspace,
             allowed_dir=skills_dir,
+            extra_write_allowed_dirs=write_dirs,
             extra_write_allowed_files=editable_files,
+            write_exclude_globs=write_exclude_globs,
             file_states=file_states,
         ))
         tools.register(ApplyPatchTool(
             workspace=workspace,
             allowed_dir=skills_dir,
+            extra_write_allowed_dirs=write_dirs,
             extra_write_allowed_files=editable_files,
+            write_exclude_globs=write_exclude_globs,
             file_states=file_states,
         ))
         tools.register(WriteFileTool(
             workspace=workspace,
             allowed_dir=skills_dir,
+            extra_write_allowed_dirs=write_dirs,
             extra_write_allowed_files=editable_files,
+            write_exclude_globs=write_exclude_globs,
             file_states=file_states,
         ))
         return tools
