@@ -89,6 +89,17 @@ def test_list_sessions_includes_user_preview(tmp_path):
     assert rows[0]["preview"] == "帮我总结一下 OpenAI 的最新硬件计划"
 
 
+def test_list_sessions_previews_literal_image_marker_as_text(tmp_path):
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create("websocket:chat-image-marker")
+    marker = "[image: /tmp/example.png]"
+    session.add_message("user", marker)
+    session.add_message("assistant", "That's an image marker.")
+    manager.save(session)
+
+    assert manager.list_sessions()[0]["preview"] == marker
+
+
 def test_list_sessions_bounds_preview_scan(tmp_path):
     manager = SessionManager(tmp_path)
     session = manager.get_or_create("websocket:chat-long-preview")
@@ -458,6 +469,7 @@ def test_get_history_does_not_duplicate_persisted_cli_app_runtime_context():
             "entry_point": "cli-anything-drawio",
         }],
         RUNTIME_CONTEXT_HISTORY_META: marker,
+        "input_id": "user:cli-app",
     })
 
     model_history = session.get_history(max_messages=500)
@@ -466,7 +478,7 @@ def test_get_history_does_not_duplicate_persisted_cli_app_runtime_context():
         include_runtime_context=False,
     )
 
-    assert model_history == [{"role": "user", "content": content}]
+    assert model_history == [{"role": "user", "content": content, "_meta": {"input_id": "user:cli-app"}}]
     assert model_history[0]["content"].count("CLI App Attachment: @drawio") == 1
     assert public_history == [{"role": "user", "content": "please use @drawio"}]
 
@@ -491,11 +503,15 @@ def test_public_history_omits_cli_app_breadcrumb():
 
 
 def test_fork_session_before_user_index_copies_only_prefix(tmp_path):
+    from nanobot.goal.runtime import GOAL_GENERATION_VOLATILE_KEYS
+
     manager = SessionManager(tmp_path)
+    manager.exclude_generation_metadata(GOAL_GENERATION_VOLATILE_KEYS)
     source = manager.get_or_create("websocket:source")
     source.metadata["webui"] = True
     source.metadata["title"] = "Old title"
     source.metadata["goal_state"] = {"status": "active", "objective": "do not inherit"}
+    source.metadata["_sustained_goal_continuation_rounds"] = 7
     source.add_message("user", "round1")
     source.add_message("assistant", "answer1")
     source.add_message("user", "round2 fork me")
@@ -514,6 +530,7 @@ def test_fork_session_before_user_index_copies_only_prefix(tmp_path):
     assert forked.metadata["webui"] is True
     assert "title" not in forked.metadata
     assert "goal_state" not in forked.metadata
+    assert "_sustained_goal_continuation_rounds" not in forked.metadata
     saved = manager.read_session_file("websocket:fork")
     assert [m["content"] for m in saved["messages"]] == ["round1", "answer1"]
 
@@ -670,24 +687,30 @@ def test_get_history_does_not_paste_assistant_media_paths_into_replay():
     assert history == [{"role": "assistant", "content": "来了 🎨"}]
 
 
-def test_get_history_sanitizes_existing_assistant_replay_artifacts():
-    session = Session(key="test:polluted-assistant")
-    session.messages.append(
-        {
-            "role": "assistant",
-            "content": (
-                "[Message Time: 2026-05-09 00:33:48]\n"
-                "来了 🎨\n"
-                "[image: /home/user/.nanobot/media/generated/img_old.png]\n\n"
-                "generate_image(\"16:9\")\n"
-                "message(\"来了 🎨\")"
-            ),
-        }
+def test_get_history_preserves_assistant_text_verbatim():
+    session = Session(key="test:assistant-example")
+    draft = 'message("欢迎加入")'
+    image_marker = "[image: /tmp/example.png]"
+    example = (
+        "[Message Time: 2026-05-09 00:33:48]\r\n"
+        "Here is the photo delivery example:\r\n"
+        '    generate_image("16:9")\r\n'
+        '    message("来了 🎨")\r\n'
     )
+    session.add_message("user", "Draft a welcome message.")
+    session.add_message("assistant", draft)
+    session.add_message("user", "Show a photo delivery example.")
+    session.add_message("assistant", example)
+    session.add_message("user", "Repeat the image marker exactly.")
+    session.add_message("assistant", image_marker)
 
-    history = session.get_history(max_messages=500)
+    history = session.get_history()
 
-    assert history == [{"role": "assistant", "content": "来了 🎨"}]
+    assert [message["content"] for message in history if message["role"] == "assistant"] == [
+        draft,
+        example,
+        image_marker,
+    ]
 
 
 def test_get_history_respects_max_tokens(monkeypatch):
