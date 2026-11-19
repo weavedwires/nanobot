@@ -1,4 +1,6 @@
 import asyncio
+from datetime import datetime
+from datetime import timezone as dt_timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -108,11 +110,14 @@ async def test_session_message_text_is_not_dispatched_as_a_slash_command(
 async def test_path_followup_reaches_running_turn(loop: AgentLoop) -> None:
     first_call = asyncio.Event()
     release = asyncio.Event()
-    calls = []
+    calls: list[list[dict]] = []
     path = "/home/user/project"
+    followup_ts = datetime(2026, 3, 1, 7, 30, tzinfo=dt_timezone.utc)
+    loop.message_time_stamps = True
+    loop.context.timezone = "Asia/Yekaterinburg"
 
     async def respond(**kwargs):
-        calls.append(str(kwargs["messages"]))
+        calls.append([dict(message) for message in kwargs["messages"]])
         if len(calls) == 1:
             first_call.set()
             await release.wait()
@@ -127,6 +132,7 @@ async def test_path_followup_reaches_running_turn(loop: AgentLoop) -> None:
         await asyncio.wait_for(first_call.wait(), 3)
         await loop.bus.publish_inbound(InboundMessage(
             channel="weixin", sender_id="user", chat_id="path", content=path,
+            timestamp=followup_ts,
         ))
         async with asyncio.timeout(3):
             while loop._pending_queues["weixin:path"].empty():
@@ -135,11 +141,32 @@ async def test_path_followup_reaches_running_turn(loop: AgentLoop) -> None:
         await asyncio.wait_for(asyncio.gather(*loop._active_tasks["weixin:path"]), 5)
 
         assert len(calls) == 2
-        assert path in calls[1]
+        assert path in "\n".join(str(m.get("content")) for m in calls[1])
         session = loop.sessions.get_or_create("weixin:path")
         visible = [public_history_message(row) for row in session.messages]
         assert any(row["content"] == path for row in visible)
         assert not any(row.get("_command") for row in session.messages)
+
+        # The injected turn carries the same time prefix it will get on replay,
+        # and the transcript keeps the raw text plus its timestamp.
+        injected_live = [
+            str(m.get("content"))
+            for m in calls[1]
+            if m.get("role") == "user" and path in str(m.get("content"))
+        ]
+        assert len(injected_live) == 1
+        assert injected_live[0].startswith("[Message Time: 2026-03-01 12:30]\n" + path)
+        persisted = [row for row in session.messages if path in str(row.get("content"))]
+        assert len(persisted) == 1
+        assert persisted[0]["timestamp"] == followup_ts.isoformat()
+        assert persisted[0]["content"].startswith(path)
+        assert "[Message Time:" not in str(persisted[0]["content"])
+        replayed = [
+            str(m.get("content"))
+            for m in loop._replay_history(session, is_subagent=False)
+            if path in str(m.get("content"))
+        ]
+        assert replayed == injected_live
     finally:
         release.set()
         loop.stop()

@@ -13,13 +13,16 @@ user.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone as dt_timezone
+import re
+from datetime import datetime
+from datetime import timezone as dt_timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 MESSAGE_TIME_PREFIX = "[Message Time: {time}]\n"
 MESSAGE_TIME_FORMAT = "%Y-%m-%d %H:%M"
 _ALREADY_ANNOTATED = "[Message Time:"
+MESSAGE_TIME_PREFIX_RE = re.compile(r"^\[Message Time: [^\]]+\]\n?")
 
 
 def _to_target_zone(parsed: datetime, target_tz: str | None) -> datetime:
@@ -64,6 +67,18 @@ def annotate_user_turn(content: Any, timestamp: Any, target_tz: str | None = Non
     if not rendered:
         return content
     return MESSAGE_TIME_PREFIX.format(time=rendered) + content
+
+
+def strip_message_time_prefix(content: Any) -> Any:
+    """Remove one leading time prefix; anything else is returned untouched.
+
+    Session storage keeps the raw text plus the ``timestamp`` it was annotated
+    from, so a stamp that only exists for the duration of one request is taken
+    back out before the turn is persisted.
+    """
+    if isinstance(content, str):
+        return MESSAGE_TIME_PREFIX_RE.sub("", content, count=1)
+    return content
 
 
 def annotate_user_message_times(

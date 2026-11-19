@@ -5,7 +5,9 @@ from __future__ import annotations
 from nanobot.session.manager import Session
 from nanobot.session.replay_time import (
     annotate_user_message_times,
+    annotate_user_turn,
     format_message_time,
+    strip_message_time_prefix,
 )
 from nanobot.session.summary import SUMMARY_CONTINUATION_TEXT
 
@@ -85,3 +87,31 @@ def test_get_history_does_not_expose_hidden_continuation_timestamps() -> None:
     assert all(m.get("content") != SUMMARY_CONTINUATION_TEXT for m in exposed)
     assert [m["content"] for m in exposed] == ["after summarization"]
     assert exposed[0]["timestamp"]
+
+
+def test_strip_message_time_prefix_undoes_one_annotation() -> None:
+    timestamp = "2026-09-30T10:52:03+00:00"
+    annotated = annotate_user_turn("привет", timestamp, "Asia/Yekaterinburg")
+
+    assert annotated == "[Message Time: 2026-09-30 15:52]\nпривет"
+    assert strip_message_time_prefix(annotated) == "привет"
+    assert strip_message_time_prefix("привет") == "привет"
+    assert strip_message_time_prefix([{"type": "text", "text": "привет"}]) == [
+        {"type": "text", "text": "привет"}
+    ]
+    # Only a leading stamp is removed; the body is never rewritten.
+    assert strip_message_time_prefix("a\n[Message Time: x]\nб") == "a\n[Message Time: x]\nб"
+
+
+def test_annotate_is_idempotent_and_survives_a_strip_round_trip() -> None:
+    timestamp = "2026-09-30T10:52:03+00:00"
+
+    once = annotate_user_turn("привет", timestamp, "Asia/Yekaterinburg")
+    twice = annotate_user_turn(once, timestamp, "Asia/Yekaterinburg")
+    replayed = annotate_user_message_times(
+        [{"role": "user", "content": strip_message_time_prefix(twice), "timestamp": timestamp}],
+        "Asia/Yekaterinburg",
+    )[0]["content"]
+
+    assert twice == once
+    assert replayed == once

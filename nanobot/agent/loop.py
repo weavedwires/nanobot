@@ -86,7 +86,7 @@ from nanobot.security.workspace_access import (
 from nanobot.session import turn_continuation
 from nanobot.session.automation_turns import automation_history_overrides
 from nanobot.session.goal_state import goal_state_runtime_lines, sustained_goal_active
-from nanobot.session.history_visibility import HIDDEN_HISTORY_META
+from nanobot.session.history_visibility import HIDDEN_HISTORY_META, is_hidden_history_message
 from nanobot.session.keys import UNIFIED_SESSION_KEY, remember_last_channel
 from nanobot.session.manager import SESSION_CACHE_MAX_SIZE, Session, SessionManager, SessionPolicy
 from nanobot.session.model_selection import (
@@ -104,7 +104,11 @@ from nanobot.session.recovery import (
     restore_pending_interruption,
     restore_runtime_checkpoint,
 )
-from nanobot.session.replay_time import annotate_user_message_times, annotate_user_turn
+from nanobot.session.replay_time import (
+    annotate_user_message_times,
+    annotate_user_turn,
+    strip_message_time_prefix,
+)
 from nanobot.session.sqlite_store import SessionConflictError
 from nanobot.session.state import SessionOperationQueueFullError
 from nanobot.session.summary import (
@@ -1293,6 +1297,17 @@ class AgentLoop:
                 followup_id = metadata.get(PENDING_FOLLOWUP_ID_KEY)
                 if isinstance(followup_id, str) and followup_id:
                     row[PENDING_FOLLOWUP_ID_KEY] = followup_id
+                if self.message_time_stamps and not is_hidden_history_message(row):
+                    # Replay stamps every visible user row from its persisted
+                    # ``timestamp``. An injected turn is the one message that
+                    # enters the transcript mid-run, so without the same prefix
+                    # here its text changes one turn later and the provider
+                    # prompt cache is invalidated from the middle of the run.
+                    row["content"] = annotate_user_turn(
+                        row["content"],
+                        pending_msg.timestamp.isoformat(),
+                        self.context.timezone,
+                    )
                 return row
 
             consumed = 0
@@ -2698,6 +2713,9 @@ class AgentLoop:
                         value = cast(dict[str, Any], internal_meta).get(key)
                         if isinstance(value, str) and value:
                             entry[key] = value
+                # The transcript keeps raw text plus ``timestamp``; a time
+                # prefix lives only inside the request that needed it.
+                entry["content"] = strip_message_time_prefix(entry["content"])
             entry.setdefault("timestamp", datetime.now().isoformat())
             session.messages.append(entry)
             if role == "user" and isinstance(followup_id, str) and followup_id:
