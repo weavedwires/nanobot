@@ -153,6 +153,35 @@ class TrustedProxyAuthConfig(Base):
         return self
 
 
+class SitePreviewConfig(Base):
+    """A relayed local service, shown in the chat as an iframe on its own origin.
+
+    The preview listens on ``host:port`` itself, so a workstation needs no
+    reverse proxy: the link is ``http://127.0.0.1:<port>``. Behind nginx set
+    ``public_origin`` to the https name nginx serves and keep ``host`` loopback,
+    then ``secure_cookies`` must be true. Nothing is relayed until a site is
+    opened, and every request carries a token that opening mints and closing
+    drops.
+    """
+
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = Field(default=4317, ge=1, le=65535)
+    public_origin: str = ""
+    secure_cookies: bool = False
+
+    @field_validator("public_origin")
+    @classmethod
+    def public_origin_is_absolute(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if not value:
+            return ""
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path or parsed.query:
+            raise ValueError("public_origin must be an http(s) origin without a path")
+        return value
+
+
 class WebSocketConfig(Base):
     """WebSocket server channel configuration.
 
@@ -196,6 +225,7 @@ class WebSocketConfig(Base):
     ping_timeout_s: float = Field(default=20.0, ge=5.0, le=300.0)
     ssl_certfile: str = ""
     ssl_keyfile: str = ""
+    site_preview: SitePreviewConfig = Field(default_factory=SitePreviewConfig)
 
     @field_validator("unix_socket_path")
     @classmethod

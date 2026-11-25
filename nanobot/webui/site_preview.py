@@ -1,0 +1,269 @@
+"""Serve one local service to the WebUI on its own origin.
+
+The chat shows an embedded site as an iframe, and an iframe needs an origin of
+its own: put the service on the WebUI origin and its JavaScript would reach the
+WebUI's own API and storage. This server therefore listens on a separate port
+(configurable, next to the WebUI port) and proxies to exactly one local target
+at a time.
+
+It needs no reverse proxy and no external daemon: on a workstation the bot
+serves it on ``127.0.0.1:<port>`` and the link is ``http://127.0.0.1:<port>``;
+behind nginx the public origin is configured instead and nginx only forwards.
+
+Every request is gated on a token: the first hit carries ``?t=``, which this
+server trades for an HttpOnly cookie and then redirects, so later requests,
+subresources and the WebSocket handshake carry the cookie instead of the URL.
+Closing the site drops the token, so an old link stops working at once.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+import aiohttp
+from aiohttp import web
+
+COOKIE_NAME = "sst"
+DROP_REQUEST_HEADERS = {
+    "host", "origin", "referer", "cookie",
+    "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port",
+    "forwarded", "via", "upgrade", "connection", "keep-alive", "proxy-connection",
+}
+DROP_RESPONSE_HEADERS = {"content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"}
+HOP_BY_HOP = {"upgrade", "connection", "keep-alive", "transfer-encoding", "te"}
+
+
+@dataclass(frozen=True)
+class SitePreviewSettings:
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = 4317
+    public_origin: str = ""
+    secure_cookies: bool = False
+
+    def origin(self) -> str:
+        if self.public_origin:
+            return self.public_origin.rstrip("/")
+        return f"http://{self.host}:{self.port}"
+
+
+def parse_target(value: str) -> tuple[str, int]:
+    host, _, port = value.strip().rpartition(":")
+    if not host or not port.isdigit():
+        raise ValueError("target must be host:port")
+    number = int(port)
+    if not 1 <= number <= 65535:
+        raise ValueError("port out of range")
+    return host.strip("[]"), number
+
+
+class SitePreviewServer:
+    """One active target, one token, one origin."""
+
+    def __init__(self, settings: SitePreviewSettings, state_path: Path,
+                 *, session: aiohttp.ClientSession | None = None) -> None:
+        self.settings = settings
+        self.state_path = state_path
+        self._session = session
+        self._runner: web.AppRunner | None = None
+        self._port: int = settings.port
+        self._target: str = ""
+        self._token: str = ""
+        self._opened_at: float = 0.0
+
+    @property
+    def target(self) -> str:
+        return self._target
+
+    def origin(self) -> str:
+        if self.settings.public_origin:
+            return self.settings.public_origin.rstrip("/")
+        return f"http://{self.settings.host}:{self._port}"
+
+    @property
+    def port(self) -> int:
+        return self._port
+
+    def url(self) -> str:
+        return f"{self.origin()}/?t={self._token}" if self._token else ""
+
+    def _save(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"target": self._target, "token": self._token, "openedAt": self._opened_at}
+        temporary = self.state_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload), encoding="utf-8")
+        temporary.chmod(0o600)
+        temporary.replace(self.state_path)
+
+    def _load(self) -> None:
+        try:
+            payload = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        target, token = payload.get("target"), payload.get("token")
+        if isinstance(target, str) and isinstance(token, str) and target and token:
+            try:
+                parse_target(target)
+            except ValueError:
+                return
+            self._target, self._token = target, token
+            self._opened_at = float(payload.get("openedAt") or 0.0)
+
+    def open(self, target: str) -> str:
+        parse_target(target)
+        self._target = target
+        self._token = secrets.token_urlsafe(32)
+        self._opened_at = time.time()
+        self._save()
+        return self.url()
+
+    def close(self) -> None:
+        self._target = ""
+        self._token = ""
+        self._opened_at = 0.0
+        self._save()
+
+    def authorized(self, request: web.Request) -> bool:
+        token = self._token
+        candidate = request.query.get("t", "") or request.cookies.get(COOKIE_NAME, "")
+        return bool(token) and bool(candidate) and secrets.compare_digest(candidate, token)
+
+    async def start(self) -> None:
+        if self._session is None:
+            self._session = aiohttp.ClientSession(auto_decompress=False)
+        self._load()
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", self._handle)
+        self._runner = web.AppRunner(app, access_log=None)
+        await self._runner.setup()
+        site = web.TCPSite(self._runner, self.settings.host, self.settings.port)
+        await site.start()
+        addresses = self._runner.addresses
+        if addresses:
+            self._port = int(addresses[0][1])
+
+    async def stop(self) -> None:
+        if self._runner is not None:
+            await self._runner.cleanup()
+            self._runner = None
+        if self._session is not None:
+            await self._session.close()
+            self._session = None
+
+    def _cookie_header(self) -> str:
+        parts = [f"{COOKIE_NAME}={self._token}", "Path=/", "HttpOnly", "SameSite=Lax"]
+        if self.settings.secure_cookies:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    async def _handle(self, request: web.Request) -> web.StreamResponse:
+        token_in_url = request.query.get("t", "")
+        if token_in_url:
+            if not self.authorized(request):
+                return web.Response(status=403, text="forbidden")
+            location = urlunsplit(("", "", request.path, "", ""))
+            response = web.Response(status=302, headers={"Location": location or "/"})
+            response.headers.add("Set-Cookie", self._cookie_header())
+            return response
+        if not self.authorized(request):
+            return web.Response(status=403, text="forbidden")
+        if not self._target:
+            return web.Response(status=503, text="no site")
+        if request.headers.get("Upgrade", "").lower() == "websocket":
+            return await self._proxy_websocket(request)
+        return await self._proxy_http(request)
+
+    def _upstream_url(self, request: web.Request) -> str:
+        host, port = parse_target(self._target)
+        query = request.query_string
+        path = request.path
+        return f"http://{host}:{port}{path}" + (f"?{query}" if query else "")
+
+    def _request_headers(self, request: web.Request) -> dict[str, str]:
+        headers = {name: value for name, value in request.headers.items()
+                   if name.lower() not in DROP_REQUEST_HEADERS}
+        headers["Host"] = self._target
+        return headers
+
+    async def _proxy_http(self, request: web.Request) -> web.StreamResponse:
+        assert self._session is not None
+        headers = self._request_headers(request)
+        body = await request.read() if request.can_read_body else None
+        try:
+            upstream = await self._session.request(
+                request.method, self._upstream_url(request), headers=headers, data=body,
+                allow_redirects=False, timeout=aiohttp.ClientTimeout(total=120),
+            )
+        except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
+            return web.Response(status=502, text="target unavailable")
+        async with upstream:
+            response = web.StreamResponse(status=upstream.status)
+            for name, value in upstream.headers.items():
+                if name.lower() in DROP_RESPONSE_HEADERS:
+                    continue
+                response.headers.add(name, value)
+            cookie = upstream.headers.getall("Set-Cookie", [])
+            if cookie:
+                del response.headers["Set-Cookie"]
+                for item in cookie:
+                    rewritten = self._rewrite_set_cookie(item)
+                    if rewritten:
+                        response.headers.add("Set-Cookie", rewritten)
+            await response.prepare(request)
+            async for chunk in upstream.content.iter_chunked(65536):
+                await response.write(chunk)
+            await response.write_eof()
+            return response
+
+    @staticmethod
+    def _rewrite_set_cookie(value: str) -> str:
+        name = value.split("=", 1)[0].strip().lower()
+        if name == COOKIE_NAME:
+            return ""
+        parts = [part.strip() for part in value.split(";")]
+        kept = [part for part in parts if not part.lower().startswith("domain=")]
+        return "; ".join(kept)
+
+    async def _proxy_websocket(self, request: web.Request) -> web.StreamResponse:
+        assert self._session is not None
+        host, port = parse_target(self._target)
+        client = web.WebSocketResponse()
+        await client.prepare(request)
+        try:
+            upstream = await self._session.ws_connect(
+                f"http://{host}:{port}{request.path_qs}",
+                headers={"Host": self._target},
+                timeout=aiohttp.ClientWSTimeout(ws_close=30.0),
+            )
+        except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
+            await client.close()
+            return client
+
+        async def pump_to_upstream() -> None:
+            async for message in client:
+                if message.type == web.WSMsgType.TEXT:
+                    await upstream.send_str(message.data)
+                elif message.type == web.WSMsgType.BINARY:
+                    await upstream.send_bytes(message.data)
+                elif message.type in {web.WSMsgType.CLOSE, web.WSMsgType.ERROR}:
+                    break
+
+        async def pump_to_client() -> None:
+            async for message in upstream:
+                if message.type == aiohttp.WSMsgType.TEXT:
+                    await client.send_str(message.data)
+                elif message.type == aiohttp.WSMsgType.BINARY:
+                    await client.send_bytes(message.data)
+                elif message.type in {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR}:
+                    break
+
+        await asyncio.gather(pump_to_upstream(), pump_to_client(), return_exceptions=True)
+        await upstream.close()
+        await client.close()
+        return client
