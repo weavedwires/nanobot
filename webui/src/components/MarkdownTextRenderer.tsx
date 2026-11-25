@@ -40,6 +40,7 @@ import {
   splitFilePath,
 } from "@/components/FileReferenceChip";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
+import { SiteEmbed, siteEmbedUrl } from "@/components/SiteEmbed";
 import { inferMediaKind } from "@/lib/media";
 import { browserSafeFaviconUrls } from "@/lib/provider-brand";
 import { remarkCjkAutolinks } from "@/lib/remark-cjk-autolinks";
@@ -287,7 +288,7 @@ function loadMathPlugin(): Promise<MathPlugin> {
 // the remaining text. HTML is handled by remarkSafeHtmlSubset, not raw rendering.
 const REMEND_OPTIONS = { htmlTags: false } as const;
 const DIRECT_LINKS = { enabled: false } as const;
-const SAFE_MARKDOWN_PROTOCOL = /^(https?|ircs?|mailto|xmpp)$/i;
+const SAFE_MARKDOWN_PROTOCOL = /^(https?|ircs?|mailto|xmpp|site)$/i;
 
 /** Preserve react-markdown's URL policy when rendering through Streamdown. */
 const safeMarkdownUrl: NonNullable<StreamdownProps["urlTransform"]> = (url) => {
@@ -616,6 +617,10 @@ export default function MarkdownTextRenderer({
         }
         if (href === "streamdown:incomplete-link") {
           return <>{markdownChildren}</>;
+        }
+        const embedUrl = siteEmbedUrl(href);
+        if (embedUrl) {
+          return <SiteEmbed url={embedUrl} label={nodeText(markdownChildren).trim()} />;
         }
         if (documentPath) {
           return <DocumentLink href={href} path={documentPath} onOpen={onOpenFilePreview}>{markdownChildren}</DocumentLink>;
