@@ -26,6 +26,7 @@ from nanobot.bus.events import OutboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.channels.base import BaseChannel
 from nanobot.channels.websocket.binary_http import BinaryHTTPBridge
+from nanobot.webui.site_preview import SitePreviewServer
 from nanobot.config_base import Base
 from nanobot.runtime_admission import RuntimeMaintenanceError
 from nanobot.webui.gateway_services import GatewayServices
@@ -156,17 +157,16 @@ class TrustedProxyAuthConfig(Base):
 class SitePreviewConfig(Base):
     """A relayed local service, shown in the chat as an iframe on its own origin.
 
-    The preview listens on ``host:port`` itself, so a workstation needs no
-    reverse proxy: the link is ``http://127.0.0.1:<port>``. Behind nginx set
-    ``public_origin`` to the https name nginx serves and keep ``host`` loopback,
-    then ``secure_cookies`` must be true. Nothing is relayed until a site is
-    opened, and every request carries a token that opening mints and closing
-    drops.
+    The preview ships with the WebUI, like attachments: there is no switch to
+    turn on. It listens on ``host:port`` itself, so a workstation needs no
+    reverse proxy and the link is ``http://127.0.0.1:<port>``. Behind nginx set
+    ``public_origin`` to the https name nginx serves, keep ``host`` loopback and
+    turn ``secure_cookies`` on. Nothing is relayed until a site is opened, and
+    every request carries a token that opening mints and closing drops.
     """
 
-    enabled: bool = False
     host: str = "127.0.0.1"
-    port: int = Field(default=4317, ge=1, le=65535)
+    port: int = Field(default=4318, ge=1, le=65535)
     public_origin: str = ""
     secure_cookies: bool = False
 
@@ -664,6 +664,15 @@ class WebSocketChannel(BaseChannel):
     async def start(self) -> None:
         await self._outbound.initialize()
         self.gateway.http.remote_instances.resume()
+        preview = self.gateway.site_preview
+        if isinstance(preview, SitePreviewServer):
+            try:
+                await preview.start()
+            except OSError:
+                self.logger.exception(
+                    "Site preview could not bind {}:{}; embedded sites stay unavailable",
+                    self.config.site_preview.host, self.config.site_preview.port,
+                )
         from nanobot.utils.logging_bridge import redirect_lib_logging
 
         redirect_lib_logging("websockets", level="WARNING")
@@ -909,6 +918,9 @@ class WebSocketChannel(BaseChannel):
 
     async def stop(self) -> None:
         await self.gateway.http.remote_instances.close()
+        preview = self.gateway.site_preview
+        if isinstance(preview, SitePreviewServer):
+            await preview.stop()
         server_task = self._server_task
         if (
             not self._running

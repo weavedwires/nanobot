@@ -141,6 +141,8 @@ Text previews are limited to 384 KiB and indicate truncation. Very large or mini
 
 Explicit Markdown images appear inline; image attachments use a gallery. Other files appear as compact download cards below the image and video previews, with a file-type icon, filename and download action. File-type icons do not indicate preview support. Ordinary image file links open the preview instead.
 
+A Markdown link with the `site:` scheme, `[label](site:https://host/?t=token)`, embeds that site under the reply as a square frame the width of the message text, with a button that lifts it over the page. The bot serves the frame on its own origin (see `channels.websocket.sitePreview`), so the embedded page never shares the WebUI's origin, and it hands over one local service at a time behind a token that opening mints and closing drops.
+
 Mermaid diagrams render after the reply finishes. The source remains available if rendering fails. Links, external images and executable HTML inside diagrams are disabled.
 
 Right-click a file reference or preview tab to copy its absolute or project-relative path on the connected host. Files outside the project have no project-relative path; unresolved references can only be copied as written.

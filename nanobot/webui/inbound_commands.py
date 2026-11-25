@@ -148,6 +148,7 @@ class WebUICommandRouter:
         self.gateway = gateway
         self._http_router = gateway.http
         self._media = gateway.media
+        self._site_preview = gateway.site_preview
         self._uploads = gateway.uploads
         self._ingress = gateway.ingress
         self._transcripts = gateway.transcripts
@@ -977,6 +978,28 @@ class WebUICommandRouter:
             return
 
         payload = cast(dict[str, Any], payload)
+        if action in {"site.open", "site.close"}:
+            target = payload.get("target")
+            if action == "site.open":
+                if not isinstance(target, str) or not target.strip():
+                    await self.send_webui_response(
+                        connection, request_id, status=400, message="invalid site target",
+                    )
+                    return
+                try:
+                    url = self._site_preview.open(target)
+                except ValueError as exc:
+                    await self.send_webui_response(
+                        connection, request_id, status=400, message=str(exc),
+                    )
+                else:
+                    await self.send_webui_response(
+                        connection, request_id, result={"url": url, "target": self._site_preview.target},
+                    )
+                return
+            self._site_preview.close()
+            await self.send_webui_response(connection, request_id, result={"closed": True})
+            return
         if action == "attachment.inspect":
             # Read-only and connection-scoped: never retain filesystem results in
             # the mutation replay cache. Send admission always checks again.

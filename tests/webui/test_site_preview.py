@@ -31,7 +31,7 @@ async def target():
 
 @pytest.fixture
 async def preview(tmp_path):
-    server = SitePreviewServer(SitePreviewSettings(enabled=True, host="127.0.0.1", port=0), tmp_path / "state.json")
+    server = SitePreviewServer(SitePreviewSettings(host="127.0.0.1", port=0), tmp_path / "state.json")
     await server.start()
     yield server
     await server.stop()
@@ -50,7 +50,7 @@ def test_origin_follows_configuration():
 
 
 def test_state_survives_a_restart(tmp_path):
-    settings = SitePreviewSettings(enabled=True)
+    settings = SitePreviewSettings()
     first = SitePreviewServer(settings, tmp_path / "state.json")
     url = first.open("127.0.0.1:4317")
     assert "?t=" in url
@@ -63,7 +63,7 @@ def test_state_survives_a_restart(tmp_path):
 
 
 def test_close_drops_the_token(tmp_path):
-    server = SitePreviewServer(SitePreviewSettings(enabled=True), tmp_path / "state.json")
+    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
     url = server.open("127.0.0.1:4317")
     token = url.rsplit("?t=", 1)[1]
     server.close()
@@ -121,7 +121,7 @@ async def test_closing_the_site_locks_the_cookie_out(preview, target):
 
 
 async def test_unreachable_target_is_a_bad_gateway(tmp_path):
-    server = SitePreviewServer(SitePreviewSettings(enabled=True), tmp_path / "state.json")
+    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
     await server.start()
     try:
         url = server.open("127.0.0.1:9")

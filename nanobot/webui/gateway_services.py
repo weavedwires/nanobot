@@ -16,6 +16,7 @@ from nanobot.webui.gateway_tokens import GatewayTokenStore
 from nanobot.webui.ingress_policy import DEFAULT_WEBUI_INGRESS_POLICY, WebUIIngressPolicy
 from nanobot.webui.media_gateway import WebUIMediaGateway
 from nanobot.webui.session_projection import WebUISessionProjection
+from nanobot.webui.site_preview import SitePreviewServer, SitePreviewSettings
 from nanobot.webui.settings_services import WebUISettingsServices
 from nanobot.webui.temporary_chats import WebUITemporaryChats
 from nanobot.webui.transcript import WebUITranscriptRecorder
@@ -41,6 +42,7 @@ class GatewayServices:
     tokens: GatewayTokenStore
     media: WebUIMediaGateway
     uploads: AttachmentHTTP
+    site_preview: SitePreviewServer
     ingress: WebUIIngressPolicy
     transcripts: WebUITranscriptRecorder
     workspaces: WebUIWorkspaceController
@@ -108,6 +110,15 @@ def build_gateway_services(
     uploads = AttachmentHTTP(AttachmentStore(
         get_media_dir("websocket"), limits=ingress.attachments,
     ))
+    site_preview = SitePreviewServer(
+        SitePreviewSettings(
+            host=config.site_preview.host,
+            port=config.site_preview.port,
+            public_origin=config.site_preview.public_origin,
+            secure_cookies=config.site_preview.secure_cookies,
+        ),
+        get_config_path().parent / "site-preview.json",
+    )
     transcripts = WebUITranscriptRecorder(session_manager, log=logger)
     workspaces = WebUIWorkspaceController(
         session_manager=session_manager,
@@ -159,6 +170,7 @@ def build_gateway_services(
         tokens=tokens,
         media=media,
         uploads=uploads,
+        site_preview=site_preview,
         ingress=ingress,
         transcripts=transcripts,
         workspaces=workspaces,

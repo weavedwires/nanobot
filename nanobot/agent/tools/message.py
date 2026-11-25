@@ -119,6 +119,8 @@ class MessageTool(Tool):
             "For normal replies, including scheduled reminders and reports, answer directly; "
             "the final reply is delivered to the current chat automatically. "
             "Use this tool to deliver generated images via media."
+            " To hand over a site the WebUI can embed, write a Markdown link with the site: scheme "
+            "(\"[label](site:https://host/?t=token)\") instead of a bare URL."
         )
 
     def _resolve_media(self, media: list[str]) -> list[str]:
