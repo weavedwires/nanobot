@@ -56,6 +56,12 @@ class SitePreviewSettings:
         return f"http://{self.host}:{self.port}"
 
 
+def token_matches(candidate: str, active: str) -> bool:
+    if not candidate or not active:
+        return False
+    return secrets.compare_digest(candidate.encode(), active.encode())
+
+
 def parse_target(value: str) -> tuple[str, str, int]:
     """Return ``(scheme, host, port)`` for a target such as ``https://127.0.0.1:7667``."""
     text = value.strip()
@@ -144,11 +150,7 @@ class SitePreviewServer:
 
     def authorized(self, request: web.Request) -> bool:
         token = self._token
-        candidate = (
-            request.query.get(GATE_PARAM, "")
-            or request.cookies.get(COOKIE_NAME, "")
-            or request.query.get("t", "")
-        )
+        candidate = request.query.get(GATE_PARAM, "") or request.cookies.get(COOKIE_NAME, "")
         return bool(token) and bool(candidate) and secrets.compare_digest(candidate, token)
 
     async def start(self) -> None:
@@ -179,17 +181,23 @@ class SitePreviewServer:
             parts.append("Secure")
         return "; ".join(parts)
 
+    def _redirect_without(self, request: web.Request, param: str) -> web.Response:
+        remaining = [(key, value) for key, value in request.query.items() if key != param]
+        query = "&".join(f"{key}={quote(value)}" for key, value in remaining)
+        location = f"{request.path}?{query}" if query else request.path
+        response = web.Response(status=302, headers={"Location": location or "/"})
+        response.headers.add("Set-Cookie", self._cookie_header())
+        return response
+
     async def _handle(self, request: web.Request) -> web.StreamResponse:
-        gate_param = GATE_PARAM if request.query.get(GATE_PARAM) else ("t" if request.query.get("t") else "")
-        if gate_param:
-            if not self.authorized(request):
+        gate = request.query.get(GATE_PARAM, "")
+        if gate:
+            if not token_matches(gate, self._token):
                 return web.Response(status=403, text="forbidden")
-            remaining = [(key, value) for key, value in request.query.items() if key != gate_param]
-            query = "&".join(f"{key}={quote(value)}" for key, value in remaining)
-            location = f"{request.path}?{query}" if query else request.path
-            response = web.Response(status=302, headers={"Location": location or "/"})
-            response.headers.add("Set-Cookie", self._cookie_header())
-            return response
+            return self._redirect_without(request, GATE_PARAM)
+        legacy = request.query.get("t", "")
+        if legacy and token_matches(legacy, self._token):
+            return self._redirect_without(request, "t")
         if not self.authorized(request):
             return web.Response(status=403, text="forbidden")
         if not self._target:

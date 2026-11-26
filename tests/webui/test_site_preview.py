@@ -277,6 +277,21 @@ async def test_gate_token_keeps_the_site_path_and_query(preview, target):
         await session.close()
 
 
+async def test_the_site_keeps_its_own_t_token(preview, target):
+    preview.open(target)
+    gate = preview.url().rsplit("t=", 1)[1]
+    session = aiohttp.ClientSession()
+    try:
+        session.cookie_jar.update_cookies({"sst": gate})
+        async with session.get(
+            f"{preview.origin()}/deep/path?t=site-own-token", allow_redirects=False,
+        ) as response:
+            assert response.status == 200
+            assert "Location" not in response.headers
+    finally:
+        await session.close()
+
+
 async def test_a_bad_gate_token_never_reaches_the_target(preview, target):
     preview.open(target)
     session = aiohttp.ClientSession()
