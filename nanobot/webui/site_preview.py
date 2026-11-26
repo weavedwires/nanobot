@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import ssl
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,7 +32,7 @@ from aiohttp import web
 
 COOKIE_NAME = "sst"
 DROP_REQUEST_HEADERS = {
-    "host", "origin", "referer", "cookie",
+    "host", "origin", "referer",
     "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port",
     "forwarded", "via", "upgrade", "connection", "keep-alive", "proxy-connection",
 }
@@ -53,14 +54,23 @@ class SitePreviewSettings:
         return f"http://{self.host}:{self.port}"
 
 
-def parse_target(value: str) -> tuple[str, int]:
-    host, _, port = value.strip().rpartition(":")
+def parse_target(value: str) -> tuple[str, str, int]:
+    """Return ``(scheme, host, port)`` for a target such as ``https://127.0.0.1:7667``."""
+    text = value.strip()
+    scheme = "http"
+    lowered = text.lower()
+    for candidate in ("https://", "http://"):
+        if lowered.startswith(candidate):
+            scheme = candidate[:-3]
+            text = text[len(candidate):]
+            break
+    host, _, port = text.rstrip("/").rpartition(":")
     if not host or not port.isdigit():
         raise ValueError("target must be host:port")
     number = int(port)
     if not 1 <= number <= 65535:
         raise ValueError("port out of range")
-    return host.strip("[]"), number
+    return scheme, host.strip("[]"), number
 
 
 class SitePreviewServer:
@@ -73,6 +83,7 @@ class SitePreviewServer:
         self._session = session
         self._runner: web.AppRunner | None = None
         self._port: int = settings.port
+        self._insecure_ssl: ssl.SSLContext | None = None
         self._target: str = ""
         self._token: str = ""
         self._opened_at: float = 0.0
@@ -180,16 +191,44 @@ class SitePreviewServer:
         return await self._proxy_http(request)
 
     def _upstream_url(self, request: web.Request) -> str:
-        host, port = parse_target(self._target)
+        scheme, host, port = parse_target(self._target)
         query = request.query_string
         path = request.path
-        return f"http://{host}:{port}{path}" + (f"?{query}" if query else "")
+        return f"{scheme}://{host}:{port}{path}" + (f"?{query}" if query else "")
+
+    def _ssl_context(self) -> ssl.SSLContext | None:
+        scheme, _host, _port = parse_target(self._target)
+        if scheme != "https":
+            return None
+        if self._insecure_ssl is None:
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            self._insecure_ssl = context
+        return self._insecure_ssl
 
     def _request_headers(self, request: web.Request) -> dict[str, str]:
         headers = {name: value for name, value in request.headers.items()
                    if name.lower() not in DROP_REQUEST_HEADERS}
-        headers["Host"] = self._target
+        headers["Host"] = self._target_host_port()
+        site_cookies = self._site_cookies(request)
+        if site_cookies:
+            headers["Cookie"] = site_cookies
         return headers
+
+    def _site_cookies(self, request: web.Request) -> str:
+        """Forward the target's own cookies, never our gate cookie."""
+        pairs: list[str] = []
+        for chunk in request.headers.getall("Cookie", []):
+            for part in chunk.split(";"):
+                name = part.split("=", 1)[0].strip().lower()
+                if name and name != COOKIE_NAME:
+                    pairs.append(part.strip())
+        return "; ".join(pairs)
+
+    def _target_host_port(self) -> str:
+        _scheme, host, port = parse_target(self._target)
+        return f"{host}:{port}"
 
     async def _proxy_http(self, request: web.Request) -> web.StreamResponse:
         assert self._session is not None
@@ -199,6 +238,7 @@ class SitePreviewServer:
             upstream = await self._session.request(
                 request.method, self._upstream_url(request), headers=headers, data=body,
                 allow_redirects=False, timeout=aiohttp.ClientTimeout(total=120),
+                ssl=self._ssl_context() or True,
             )
         except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
             return web.Response(status=502, text="target unavailable")
@@ -207,7 +247,7 @@ class SitePreviewServer:
             for name, value in upstream.headers.items():
                 if name.lower() in DROP_RESPONSE_HEADERS:
                     continue
-                response.headers.add(name, value)
+                response.headers.add(name, self._rewrite_location_header(name, value))
             cookie = upstream.headers.getall("Set-Cookie", [])
             if cookie:
                 del response.headers["Set-Cookie"]
@@ -221,6 +261,26 @@ class SitePreviewServer:
             await response.write_eof()
             return response
 
+    def _rewrite_location_header(self, name: str, value: str) -> str:
+        lowered = name.lower()
+        if lowered == "location":
+            return self._local_path(value)
+        if lowered == "refresh" and "url=" in value.lower():
+            head, _, url = value.partition("url=")
+            return f"{head}url={self._local_path(url.strip())}"
+        return value
+
+    def _local_path(self, value: str) -> str:
+        """Keep an absolute redirect to the target itself on our own origin."""
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return value
+        _scheme, host, port = parse_target(self._target)
+        if parsed.netloc not in {f"{host}:{port}", host}:
+            return value
+        query = f"?{parsed.query}" if parsed.query else ""
+        return f"{parsed.path or '/'}{query}"
+
     @staticmethod
     def _rewrite_set_cookie(value: str) -> str:
         name = value.split("=", 1)[0].strip().lower()
@@ -232,13 +292,14 @@ class SitePreviewServer:
 
     async def _proxy_websocket(self, request: web.Request) -> web.StreamResponse:
         assert self._session is not None
-        host, port = parse_target(self._target)
+        scheme, host, port = parse_target(self._target)
         client = web.WebSocketResponse()
         await client.prepare(request)
         try:
             upstream = await self._session.ws_connect(
-                f"http://{host}:{port}{request.path_qs}",
-                headers={"Host": self._target},
+                f"{scheme}://{host}:{port}{request.path_qs}",
+                headers={"Host": f"{host}:{port}"},
+                ssl=self._ssl_context() or True,
                 timeout=aiohttp.ClientWSTimeout(ws_close=30.0),
             )
         except (OSError, aiohttp.ClientError, asyncio.TimeoutError):

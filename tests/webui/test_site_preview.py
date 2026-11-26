@@ -38,7 +38,8 @@ async def preview(tmp_path):
 
 
 def test_parse_target_rejects_garbage():
-    assert parse_target("127.0.0.1:4317") == ("127.0.0.1", 4317)
+    assert parse_target("127.0.0.1:4317") == ("http", "127.0.0.1", 4317)
+    assert parse_target("https://127.0.0.1:7667/") == ("https", "127.0.0.1", 7667)
     for value in ("", "host", "host:", "host:abc", "host:0", "host:70000"):
         with pytest.raises(ValueError):
             parse_target(value)
@@ -168,3 +169,59 @@ async def test_compressed_target_body_arrives_readable(tmp_path):
     finally:
         await server.stop()
         await runner.cleanup()
+
+
+async def test_target_may_speak_tls_and_absolute_redirects_stay_home(tmp_path, target):
+    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
+    server.open(f"http://{target}")
+    token = server.url().rsplit("t=", 1)[1]
+    _scheme, host, port = site_preview_parse(target)
+    assert server._rewrite_location_header("Location", f"http://{target}/home?x=1") == "/home?x=1"
+    assert server._rewrite_location_header("Location", "https://example.com/x") == "https://example.com/x"
+    assert server._rewrite_location_header("Refresh", f"0; url=http://{target}/deep") == "0; url=/deep"
+    assert server._upstream_url(_request(f"{server.origin()}/")) == f"http://{target}/"
+    server.close()
+    assert token
+
+
+def site_preview_parse(value):
+    from nanobot.webui.site_preview import parse_target
+    return parse_target(value)
+
+
+def _request(url):
+    import yarl
+    from unittest.mock import MagicMock
+    request = MagicMock()
+    parsed = yarl.URL(url)
+    request.path = parsed.path or "/"
+    request.query_string = parsed.query_string
+    return request
+
+
+def test_target_cookies_travel_but_the_gate_cookie_does_not(tmp_path):
+    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
+    server.open("https://127.0.0.1:7667")
+
+    class _Request:
+        headers = {"Cookie": "sst=secret; I2PSESSIONID=abc", "Host": "s.d.agent.wwire.su",
+                   "Accept": "*/*"}
+
+        def headers_getall(self):
+            return [self.headers["Cookie"]]
+
+    request = _Request()
+    request.headers = _FakeHeaders(request.headers)
+    headers = server._request_headers(request)
+    assert headers["Cookie"] == "I2PSESSIONID=abc"
+    assert headers["Host"] == "127.0.0.1:7667"
+    assert "sst" not in headers["Cookie"]
+
+
+class _FakeHeaders(dict):
+    def getall(self, name, default=None):
+        value = self.get(name)
+        return [value] if value is not None else (default or [])
+
+    def items(self):
+        return dict.items(self)
