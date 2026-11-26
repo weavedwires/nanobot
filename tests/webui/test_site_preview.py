@@ -135,3 +135,36 @@ async def test_unreachable_target_is_a_bad_gateway(tmp_path):
             await session.close()
     finally:
         await server.stop()
+
+
+async def test_compressed_target_body_arrives_readable(tmp_path):
+    import gzip
+
+    async def gzipped(request: web.Request) -> web.Response:
+        payload = gzip.compress("страница цели".encode())
+        return web.Response(body=payload, headers={"Content-Encoding": "gzip"})
+
+    app = web.Application()
+    app.router.add_get("/", gzipped)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+
+    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
+    await server.start()
+    try:
+        token = server.open(f"127.0.0.1:{port}").rsplit("t=", 1)[1]
+        session = aiohttp.ClientSession(auto_decompress=False)
+        try:
+            session.cookie_jar.update_cookies({"sst": token})
+            async with session.get(f"{server.origin()}/") as response:
+                assert response.headers.get("Content-Encoding") is None
+                body = await response.read()
+                assert body == "страница цели".encode()
+        finally:
+            await session.close()
+    finally:
+        await server.stop()
+        await runner.cleanup()

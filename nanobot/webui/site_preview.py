@@ -136,7 +136,7 @@ class SitePreviewServer:
 
     async def start(self) -> None:
         if self._session is None:
-            self._session = aiohttp.ClientSession(auto_decompress=False)
+            self._session = aiohttp.ClientSession()
         self._load()
         app = web.Application()
         app.router.add_route("*", "/{tail:.*}", self._handle)
