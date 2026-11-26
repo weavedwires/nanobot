@@ -75,6 +75,18 @@ describe("site embed frame", () => {
     expect(screen.getByTitle("Карта illuminate")).toBe(frame);
   });
 
+  it("offers a real window for sites that refuse to be framed", async () => {
+    render(<SiteEmbed url={EMBED} label="Консоль" />);
+    const link = screen.getByRole("link", { name: "Open in a window" });
+    expect(link).toHaveAttribute("href", EMBED);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+
+    await userEvent.click(screen.getByRole("button", { name: "Expand site" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.contains(screen.getByRole("link", { name: "Open in a window" }))).toBe(true);
+  });
+
   it("collapses when the gutter around the frame is clicked", async () => {
     render(<SiteEmbed url={EMBED} label="Карта illuminate" />);
     await userEvent.click(screen.getByRole("button", { name: "Expand site" }));

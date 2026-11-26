@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Maximize2, Minimize2, SquareArrowOutUpRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
@@ -115,15 +115,18 @@ export function SiteEmbed({ url, label, className }: SiteEmbedProps) {
           loading="lazy"
         />
         {!expanded && (
-          <button
-            type="button"
-            onClick={() => setExpanded(true)}
-            aria-label={t("message.siteEmbedExpand", { defaultValue: "Expand site" })}
-            aria-pressed={false}
-            className={controlClassName}
-          >
-            <Maximize2 className="h-4 w-4" />
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              aria-label={t("message.siteEmbedExpand", { defaultValue: "Expand site" })}
+              aria-pressed={false}
+              className={controlClassName}
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
+            <OpenInWindow url={url} label={t("message.siteEmbedOpenWindow", { defaultValue: "Open in a window" })} />
+          </>
         )}
       </div>
       {expanded && createPortal(
@@ -136,6 +139,11 @@ export function SiteEmbed({ url, label, className }: SiteEmbedProps) {
           onClick={onBackdropClick}
         >
           <div ref={slotRef} className="relative h-full w-full" />
+          <OpenInWindow
+            url={url}
+            label={t("message.siteEmbedOpenWindow", { defaultValue: "Open in a window" })}
+            className="right-[calc(2*1.5rem+3rem)] top-[calc(2*1.5rem+0.5rem)]"
+          />
           <button
             type="button"
             onClick={() => setExpanded(false)}
@@ -158,3 +166,22 @@ const controlClassName = cn(
   "opacity-70 transition hover:opacity-100 focus-visible:opacity-100",
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 );
+
+/**
+ * Some sites refuse to live in a frame — they read `top.location` and abort — and
+ * no header can fix that. A real window is the honest escape hatch.
+ */
+function OpenInWindow({ url, label, className }: { url: string; label: string; className?: string }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer noopener"
+      aria-label={label}
+      title={label}
+      className={cn(controlClassName, "left-[calc(100%-4.75rem)] right-auto", className)}
+    >
+      <SquareArrowOutUpRight className="h-4 w-4" />
+    </a>
+  );
+}
