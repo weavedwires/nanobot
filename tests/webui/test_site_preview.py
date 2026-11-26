@@ -260,3 +260,28 @@ async def test_framing_headers_of_the_target_are_replaced(tmp_path):
     finally:
         await server.stop()
         await runner.cleanup()
+
+
+async def test_gate_token_keeps_the_site_path_and_query(preview, target):
+    preview.open(target)
+    token = preview.url().rsplit("t=", 1)[1]
+    session = aiohttp.ClientSession()
+    try:
+        async with session.get(
+            f"{preview.origin()}/m/map-id?t=site-token&_ss={token}", allow_redirects=False,
+        ) as response:
+            assert response.status == 302
+            assert response.headers["Location"] == "/m/map-id?t=site-token"
+            assert "_ss" not in response.headers["Location"]
+    finally:
+        await session.close()
+
+
+async def test_a_bad_gate_token_never_reaches_the_target(preview, target):
+    preview.open(target)
+    session = aiohttp.ClientSession()
+    try:
+        async with session.get(f"{preview.origin()}/m/map-id?_ss=wrong", allow_redirects=False) as response:
+            assert response.status == 403
+    finally:
+        await session.close()

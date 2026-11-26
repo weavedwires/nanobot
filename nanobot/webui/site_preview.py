@@ -25,12 +25,13 @@ import ssl
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import aiohttp
 from aiohttp import web
 
 COOKIE_NAME = "sst"
+GATE_PARAM = "_ss"
 DROP_REQUEST_HEADERS = {
     "host", "origin", "referer",
     "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port",
@@ -143,7 +144,11 @@ class SitePreviewServer:
 
     def authorized(self, request: web.Request) -> bool:
         token = self._token
-        candidate = request.query.get("t", "") or request.cookies.get(COOKIE_NAME, "")
+        candidate = (
+            request.query.get(GATE_PARAM, "")
+            or request.cookies.get(COOKIE_NAME, "")
+            or request.query.get("t", "")
+        )
         return bool(token) and bool(candidate) and secrets.compare_digest(candidate, token)
 
     async def start(self) -> None:
@@ -175,11 +180,13 @@ class SitePreviewServer:
         return "; ".join(parts)
 
     async def _handle(self, request: web.Request) -> web.StreamResponse:
-        token_in_url = request.query.get("t", "")
-        if token_in_url:
+        gate_param = GATE_PARAM if request.query.get(GATE_PARAM) else ("t" if request.query.get("t") else "")
+        if gate_param:
             if not self.authorized(request):
                 return web.Response(status=403, text="forbidden")
-            location = urlunsplit(("", "", request.path, "", ""))
+            remaining = [(key, value) for key, value in request.query.items() if key != gate_param]
+            query = "&".join(f"{key}={quote(value)}" for key, value in remaining)
+            location = f"{request.path}?{query}" if query else request.path
             response = web.Response(status=302, headers={"Location": location or "/"})
             response.headers.add("Set-Cookie", self._cookie_header())
             return response
