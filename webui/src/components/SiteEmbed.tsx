@@ -3,8 +3,8 @@ import { Maximize2, Minimize2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
+import { sitePreviewOrigin } from "@/lib/site-preview";
 
-const ALLOWED_HOSTS = new Set(["s.d.agent.wwire.su"]);
 const SITE_SCHEME = "site:";
 
 /** A `site:` markdown link becomes an embed; anything else stays a plain link. */
@@ -18,13 +18,16 @@ export function siteEmbedUrl(href: string | undefined): string | null {
       return null;
     }
   }
-  if (!/^https:\/\//i.test(raw)) return null;
+  if (!/^https?:\/\//i.test(raw)) return null;
+  let url: URL;
   try {
-    const url = new URL(raw);
-    return ALLOWED_HOSTS.has(url.hostname) ? url.toString() : null;
+    url = new URL(raw);
   } catch {
     return null;
   }
+  const expected = sitePreviewOrigin();
+  if (expected && url.origin !== expected) return null;
+  return url.toString();
 }
 
 interface SiteEmbedProps {

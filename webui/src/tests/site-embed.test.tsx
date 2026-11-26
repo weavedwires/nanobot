@@ -1,25 +1,35 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { SiteEmbed, siteEmbedUrl } from "@/components/SiteEmbed";
+import { setSitePreviewOrigin } from "@/lib/site-preview";
 
 const EMBED = "https://s.d.agent.wwire.su/?t=token-1";
 
+beforeEach(() => {
+  setSitePreviewOrigin("https://s.d.agent.wwire.su");
+});
+
 describe("site embed urls", () => {
-  it("accepts the relayed host", () => {
+  it("accepts the origin the bot announced", () => {
     expect(siteEmbedUrl(`site:${EMBED}`)).toBe(EMBED);
+  });
+
+  it("follows the configured origin instead of a fixed host", () => {
+    setSitePreviewOrigin("http://127.0.0.1:4318");
+    expect(siteEmbedUrl("site:http://127.0.0.1:4318/?t=token-1")).toBe("http://127.0.0.1:4318/?t=token-1");
+    expect(siteEmbedUrl(`site:${EMBED}`)).toBeNull();
   });
 
   it("decodes a percent-encoded destination", () => {
     expect(siteEmbedUrl("site:https%3A%2F%2Fs.d.agent.wwire.su%2F%3Ft%3Dtoken-1")).toBe(EMBED);
   });
 
-  it("rejects anything that is not our relay host", () => {
+  it("rejects anything that is not the configured origin", () => {
     expect(siteEmbedUrl("site:https://evil.example/?t=1")).toBeNull();
-    expect(siteEmbedUrl("site:http://s.d.agent.wwire.su/?t=1")).toBeNull();
     expect(siteEmbedUrl("site:javascript:alert(1)")).toBeNull();
-    expect(siteEmbedUrl("https://s.d.agent.wwire.su/?t=1")).toBeNull();
+    expect(siteEmbedUrl(EMBED)).toBeNull();
     expect(siteEmbedUrl(undefined)).toBeNull();
   });
 });

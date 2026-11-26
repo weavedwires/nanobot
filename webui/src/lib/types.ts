@@ -625,6 +625,7 @@ export interface BootstrapResponse {
   model_name?: string | null;
   runtime_surface?: RuntimeSurface;
   runtime_capabilities?: RuntimeCapabilities;
+  site_preview?: { origin?: string };
 }
 
 interface WebUITransportLimits {

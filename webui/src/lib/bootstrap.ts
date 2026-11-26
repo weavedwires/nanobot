@@ -1,5 +1,6 @@
 import type { BootstrapResponse } from "./types";
 import { fetchWithTimeout } from "./http";
+import { setSitePreviewOrigin } from "./site-preview";
 
 const SECRET_STORAGE_KEY = "nanobot-webui.bootstrap-secret";
 const URL_SECRET_PARAM = "bootstrapSecret";
@@ -87,6 +88,7 @@ export async function fetchBootstrap(
   if (!body.ws_path) {
     throw new Error("bootstrap response missing ws_path");
   }
+  setSitePreviewOrigin(body.site_preview?.origin);
   return body;
 }
 

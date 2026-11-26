@@ -784,6 +784,13 @@ class GatewayHTTPHandler:
         )
 
 
+    def _site_preview_payload(self) -> dict[str, object]:
+        preview = self.config.site_preview
+        origin = preview.public_origin.rstrip("/") if preview.public_origin else (
+            f"http://{preview.host}:{preview.port}"
+        )
+        return {"origin": origin}
+
     def _handle_bootstrap(
         self, connection: Any, request: Any, *, terminal_probe: bool = False,
     ) -> Response:
@@ -822,6 +829,7 @@ class GatewayHTTPHandler:
                 "runtime_surface": self._runtime_surface,
                 "runtime_capabilities": self._capabilities,
                 "terminal": terminal,
+                "site_preview": self._site_preview_payload(),
             }
             return _http_json_response(payload, extra_headers=_NO_STORE_HEADERS)
 
@@ -857,6 +865,7 @@ class GatewayHTTPHandler:
             ),
             "runtime_surface": self._runtime_surface,
             "runtime_capabilities": self._capabilities,
+            "site_preview": self._site_preview_payload(),
         }
         if api_token is not None:
             payload["api_token"] = api_token
