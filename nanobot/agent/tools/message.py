@@ -9,6 +9,7 @@ from typing import Any, cast
 from loguru import logger
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
+from nanobot.agent.site_links import site_markdown, split_site_media
 from nanobot.agent.tools.context import ToolContext, current_request_context
 from nanobot.agent.tools.path_utils import resolve_workspace_path
 from nanobot.agent.tools.schema import ArraySchema, StringSchema, tool_parameters_schema
@@ -51,7 +52,8 @@ def capture_message_deliveries() -> Generator[set[tuple[str, str]], None, None]:
             StringSchema(""),
             description=(
                 "Optional list of existing file paths to attach. "
-                "Use artifact paths returned by generate_image here when delivering generated images."
+                "Use artifact paths returned by generate_image here when delivering generated images. "
+                "An entry of the form site:<url> attaches a relayed site instead, and the chat embeds it."
             ),
         ),
         buttons=ArraySchema(
@@ -119,8 +121,8 @@ class MessageTool(Tool):
             "For normal replies, including scheduled reminders and reports, answer directly; "
             "the final reply is delivered to the current chat automatically. "
             "Use this tool to deliver generated images via media."
-            " To hand over a site the WebUI can embed, write a Markdown link with the site: scheme "
-            "(\"[label](site:https://host/?t=token)\") instead of a bare URL."
+            " A media entry of the form site:<url> hands a relayed site over the same way a file is handed over, "
+            "and the WebUI shows it as an embed. Quotes, backticks or a doubled scheme around it do not matter."
         )
 
     def _resolve_media(self, media: list[str]) -> list[str]:
@@ -214,6 +216,14 @@ class MessageTool(Tool):
         if not self._send_callback:
             return ToolResult.error("Error: Message sending not configured")
 
+        if media:
+            sites, files = split_site_media(media)
+            if sites:
+                links = site_markdown(sites)
+                content = f"{content}\n\n{links}" if content.strip() else links
+                media = cast(list[str], files) or None
+            else:
+                media = cast(list[str], files)
         if media:
             try:
                 media = self._resolve_media(media)
