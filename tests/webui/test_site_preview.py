@@ -64,7 +64,7 @@ def test_state_survives_a_restart(tmp_path):
 
 
 def test_close_drops_the_token(tmp_path):
-    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
+    server = SitePreviewServer(SitePreviewSettings(port=0), tmp_path / "state.json")
     url = server.open("127.0.0.1:4317")
     token = url.rsplit("?t=", 1)[1]
     server.close()
@@ -122,7 +122,7 @@ async def test_closing_the_site_locks_the_cookie_out(preview, target):
 
 
 async def test_unreachable_target_is_a_bad_gateway(tmp_path):
-    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
+    server = SitePreviewServer(SitePreviewSettings(port=0), tmp_path / "state.json")
     await server.start()
     try:
         url = server.open("127.0.0.1:9")
@@ -153,7 +153,7 @@ async def test_compressed_target_body_arrives_readable(tmp_path):
     await site.start()
     port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
 
-    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
+    server = SitePreviewServer(SitePreviewSettings(port=0), tmp_path / "state.json")
     await server.start()
     try:
         token = server.open(f"127.0.0.1:{port}").rsplit("t=", 1)[1]
@@ -172,7 +172,7 @@ async def test_compressed_target_body_arrives_readable(tmp_path):
 
 
 async def test_target_may_speak_tls_and_absolute_redirects_stay_home(tmp_path, target):
-    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
+    server = SitePreviewServer(SitePreviewSettings(port=0), tmp_path / "state.json")
     server.open(f"http://{target}")
     token = server.url().rsplit("t=", 1)[1]
     _scheme, host, port = site_preview_parse(target)
@@ -200,7 +200,7 @@ def _request(url):
 
 
 def test_target_cookies_travel_but_the_gate_cookie_does_not(tmp_path):
-    server = SitePreviewServer(SitePreviewSettings(), tmp_path / "state.json")
+    server = SitePreviewServer(SitePreviewSettings(port=0), tmp_path / "state.json")
     server.open("https://127.0.0.1:7667")
 
     class _Request:
@@ -225,3 +225,38 @@ class _FakeHeaders(dict):
 
     def items(self):
         return dict.items(self)
+
+
+async def test_framing_headers_of_the_target_are_replaced(tmp_path):
+    async def framed(request: web.Request) -> web.Response:
+        return web.Response(
+            text="<html>ok</html>",
+            headers={"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'"},
+        )
+
+    app = web.Application()
+    app.router.add_get("/", framed)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+
+    server = SitePreviewServer(
+        SitePreviewSettings(port=0, frame_ancestors=("https://d.agent.wwire.su",)), tmp_path / "state.json",
+    )
+    await server.start()
+    try:
+        token = server.open(f"127.0.0.1:{port}").rsplit("t=", 1)[1]
+        session = aiohttp.ClientSession()
+        try:
+            session.cookie_jar.update_cookies({"sst": token})
+            async with session.get(f"{server.origin()}/") as response:
+                assert response.status == 200
+                assert response.headers.get("X-Frame-Options") is None
+                assert response.headers["Content-Security-Policy"] == "frame-ancestors https://d.agent.wwire.su"
+        finally:
+            await session.close()
+    finally:
+        await server.stop()
+        await runner.cleanup()

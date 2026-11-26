@@ -36,17 +36,18 @@ DROP_REQUEST_HEADERS = {
     "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port",
     "forwarded", "via", "upgrade", "connection", "keep-alive", "proxy-connection",
 }
-DROP_RESPONSE_HEADERS = {"content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"}
+DROP_RESPONSE_HEADERS = {"content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive",
+                         "x-frame-options", "content-security-policy", "content-security-policy-report-only"}
 HOP_BY_HOP = {"upgrade", "connection", "keep-alive", "transfer-encoding", "te"}
 
 
 @dataclass(frozen=True)
 class SitePreviewSettings:
-    enabled: bool = False
     host: str = "127.0.0.1"
-    port: int = 4317
+    port: int = 4318
     public_origin: str = ""
     secure_cookies: bool = False
+    frame_ancestors: tuple[str, ...] = ()
 
     def origin(self) -> str:
         if self.public_origin:
@@ -238,7 +239,7 @@ class SitePreviewServer:
             upstream = await self._session.request(
                 request.method, self._upstream_url(request), headers=headers, data=body,
                 allow_redirects=False, timeout=aiohttp.ClientTimeout(total=120),
-                ssl=self._ssl_context() or True,
+                ssl=self._ssl_context(),
             )
         except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
             return web.Response(status=502, text="target unavailable")
@@ -255,6 +256,10 @@ class SitePreviewServer:
                     rewritten = self._rewrite_set_cookie(item)
                     if rewritten:
                         response.headers.add("Set-Cookie", rewritten)
+            if self.settings.frame_ancestors:
+                response.headers["Content-Security-Policy"] = (
+                    "frame-ancestors " + " ".join(self.settings.frame_ancestors)
+                )
             await response.prepare(request)
             async for chunk in upstream.content.iter_chunked(65536):
                 await response.write(chunk)
@@ -299,7 +304,7 @@ class SitePreviewServer:
             upstream = await self._session.ws_connect(
                 f"{scheme}://{host}:{port}{request.path_qs}",
                 headers={"Host": f"{host}:{port}"},
-                ssl=self._ssl_context() or True,
+                ssl=self._ssl_context(),
                 timeout=aiohttp.ClientWSTimeout(ws_close=30.0),
             )
         except (OSError, aiohttp.ClientError, asyncio.TimeoutError):

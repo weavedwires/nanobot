@@ -116,6 +116,7 @@ def build_gateway_services(
             port=config.site_preview.port,
             public_origin=config.site_preview.public_origin,
             secure_cookies=config.site_preview.secure_cookies,
+            frame_ancestors=tuple(config.site_preview.frame_ancestors),
         ),
         get_config_path().parent / "site-preview.json",
     )

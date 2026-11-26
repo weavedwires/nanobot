@@ -169,6 +169,21 @@ class SitePreviewConfig(Base):
     port: int = Field(default=4318, ge=1, le=65535)
     public_origin: str = ""
     secure_cookies: bool = False
+    frame_ancestors: list[str] = Field(default_factory=list)
+
+    @field_validator("frame_ancestors")
+    @classmethod
+    def frame_ancestors_are_origins(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for value in values:
+            origin = value.strip().rstrip("/")
+            if not origin:
+                continue
+            parsed = urlsplit(origin)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path:
+                raise ValueError(f"frame_ancestors accepts origins only: {value!r}")
+            cleaned.append(origin)
+        return cleaned
 
     @field_validator("public_origin")
     @classmethod
