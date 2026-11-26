@@ -1,4 +1,5 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -6,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { sitePreviewOrigin } from "@/lib/site-preview";
 
 const SITE_SCHEME = "site:";
+const GUTTER = "calc(2*1.5rem)";
 
 /** A `site:` markdown link becomes an embed; anything else stays a plain link. */
 export function siteEmbedUrl(href: string | undefined): string | null {
@@ -38,13 +40,38 @@ interface SiteEmbedProps {
 
 /**
  * A square preview of a relayed site, exactly the width of the message text, with
- * an expand button that lifts the same frame over a dimmed page instead of
- * remounting it, so the site keeps its state.
+ * an expand button that lifts the frame over the whole interface.
+ *
+ * The expanded frame is a portal to the document body, because the chat column
+ * sits inside stacking contexts that outrank anything painted from within it. The
+ * frame element itself is moved into the portal by hand instead of being rendered
+ * there: a portal re-parents by remounting, which would reload the site and lose
+ * its state, while moving the node keeps one live iframe. Only the controls live
+ * in the portal, so their React handlers keep working.
  */
 export function SiteEmbed({ url, label, className }: SiteEmbedProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const anchorRef = useRef<HTMLSpanElement | null>(null);
+  const slotRef = useRef<HTMLDivElement | null>(null);
   const title = label || t("message.siteEmbed", { defaultValue: "Embedded site" });
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const anchor = anchorRef.current;
+    if (!host || !anchor) return;
+    const home = anchor.parentNode;
+    if (expanded) {
+      const slot = slotRef.current;
+      if (slot) slot.appendChild(host);
+    } else if (home && host.parentNode !== home) {
+      home.insertBefore(host, anchor.nextSibling);
+    }
+    return () => {
+      if (home && host.parentNode !== home) home.insertBefore(host, anchor.nextSibling);
+    };
+  }, [expanded]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -61,25 +88,22 @@ export function SiteEmbed({ url, label, className }: SiteEmbedProps) {
   }, [expanded]);
 
   const onBackdropClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (expanded && event.target === event.currentTarget) setExpanded(false);
+    if (event.target === event.currentTarget) setExpanded(false);
   };
 
   return (
-    <div
-      className={cn(
-        "my-3",
-        expanded && "fixed inset-0 z-[80] flex bg-black/60 p-[calc(2*1.5rem)] backdrop-blur-sm",
-        className,
-      )}
-      onClick={onBackdropClick}
-      role={expanded ? "dialog" : undefined}
-      aria-modal={expanded ? true : undefined}
-      aria-label={expanded ? title : undefined}
-    >
+    <>
+      <span
+        ref={anchorRef}
+        aria-hidden="true"
+        className={cn("block w-full", expanded ? "aspect-square" : "hidden")}
+      />
       <div
+        ref={hostRef}
         className={cn(
           "relative overflow-hidden border border-border/60 bg-background",
-          expanded ? "h-full w-full rounded-2xl shadow-2xl" : "aspect-square w-full rounded-xl shadow-sm",
+          expanded ? "h-full w-full rounded-2xl shadow-2xl" : "my-3 aspect-square w-full rounded-xl shadow-sm",
+          className,
         )}
       >
         <iframe
@@ -90,25 +114,47 @@ export function SiteEmbed({ url, label, className }: SiteEmbedProps) {
           referrerPolicy="no-referrer"
           loading="lazy"
         />
-        <button
-          type="button"
-          onClick={() => setExpanded((value) => !value)}
-          aria-label={
-            expanded
-              ? t("message.siteEmbedCollapse", { defaultValue: "Collapse site" })
-              : t("message.siteEmbedExpand", { defaultValue: "Expand site" })
-          }
-          aria-pressed={expanded}
-          className={cn(
-            "absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-lg",
-            "border border-border/60 bg-background/85 text-foreground/80 backdrop-blur",
-            "opacity-70 transition hover:opacity-100 focus-visible:opacity-100",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-          )}
-        >
-          {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-        </button>
+        {!expanded && (
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            aria-label={t("message.siteEmbedExpand", { defaultValue: "Expand site" })}
+            aria-pressed={false}
+            className={controlClassName}
+          >
+            <Maximize2 className="h-4 w-4" />
+          </button>
+        )}
       </div>
-    </div>
+      {expanded && createPortal(
+        <div
+          className="fixed inset-0 z-[200] flex bg-black/70 backdrop-blur-sm"
+          style={{ padding: GUTTER }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          onClick={onBackdropClick}
+        >
+          <div ref={slotRef} className="relative h-full w-full" />
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            aria-label={t("message.siteEmbedCollapse", { defaultValue: "Collapse site" })}
+            aria-pressed={true}
+            className={cn(controlClassName, "absolute right-[calc(2*1.5rem+0.5rem)] top-[calc(2*1.5rem+0.5rem)]")}
+          >
+            <Minimize2 className="h-4 w-4" />
+          </button>
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
+
+const controlClassName = cn(
+  "absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center rounded-lg",
+  "border border-border/60 bg-background/85 text-foreground/80 backdrop-blur",
+  "opacity-70 transition hover:opacity-100 focus-visible:opacity-100",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+);
