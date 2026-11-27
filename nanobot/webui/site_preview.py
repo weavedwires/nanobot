@@ -210,13 +210,6 @@ class SitePreviewServer:
             return web.Response(status=400, text="target required")
         requested = target.strip()
         try:
-            wanted = parse_target(requested)
-        except ValueError as exc:
-            return web.Response(status=400, text=str(exc))
-        current = parse_target(self._target) if self._target else None
-        if self._token and current == wanted:
-            return web.json_response({"url": self.url(), "target": self._target, "reused": True})
-        try:
             url = self.open(requested)
         except ValueError as exc:
             return web.Response(status=400, text=str(exc))

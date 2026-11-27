@@ -164,3 +164,33 @@ async def test_the_relay_opens_a_target_for_a_local_caller(tmp_path):
             await session.close()
     finally:
         await server.stop()
+
+
+async def test_every_open_mints_a_fresh_token(tmp_path):
+    import json
+
+    import aiohttp
+
+    from nanobot.webui.site_preview import SitePreviewServer, SitePreviewSettings
+
+    server = SitePreviewServer(SitePreviewSettings(port=0), tmp_path / "state.json")
+    await server.start()
+    try:
+        server.open("https://127.0.0.1:7667")
+        key = json.loads((tmp_path / "state.json").read_text())["key"]
+        first = server.url()
+        session = aiohttp.ClientSession()
+        try:
+            async with session.post(
+                f"{server.origin()}/__ss/open",
+                json={"target": "https://127.0.0.1:7667"},
+                headers={"X-SS-Key": key},
+            ) as response:
+                body = await response.json()
+                assert "reused" not in body
+                assert body["url"] != first
+                assert body["url"] == server.url()
+        finally:
+            await session.close()
+    finally:
+        await server.stop()
