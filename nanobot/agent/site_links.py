@@ -97,7 +97,8 @@ def site_label(url: str) -> str:
         candidate = payload.get("target")
         if isinstance(candidate, str):
             target = candidate
-    return target or urlsplit(url).netloc or url
+    label = target.split("://", 1)[-1] if target else ""
+    return label or urlsplit(url).netloc or url
 
 
 def site_metadata(urls: Iterable[str]) -> list[dict[str, str]]:

@@ -93,7 +93,7 @@ def test_label_follows_the_relay_state(tmp_path, monkeypatch):
     from nanobot.agent.site_links import site_label, site_metadata, with_origin
 
     state = tmp_path / "site-preview.json"
-    state.write_text(json.dumps({"target": "127.0.0.1:4317", "token": "x"}), encoding="utf-8")
+    state.write_text(json.dumps({"target": "https://127.0.0.1:4317", "token": "x"}), encoding="utf-8")
     monkeypatch.setenv("NANOBOT_SITE_STATE", str(state))
 
     assert site_label(URL) == "127.0.0.1:4317"
