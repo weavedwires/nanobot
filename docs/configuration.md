@@ -2272,11 +2272,11 @@ The WebUI chat can show a local service as an iframe, the way it shows an attach
 }
 ```
 
-- `host` / `port`: where the preview listens. On a workstation this is all you need, and a link looks like `http://127.0.0.1:4318/?t=…`.
+- `host` / `port`: where the preview listens. On a workstation this is all you need, and a link looks like `http://127.0.0.1:4318/?nanobot_token=…`.
 - `publicOrigin`: the origin browsers use when a reverse proxy fronts the preview, for example `https://s.example.com`. Leave it empty to derive `http://host:port`.
 - `secureCookies`: send the token cookie with `Secure`. Required behind HTTPS, must stay off for a plain-HTTP loopback WebUI.
 
-The feature has no separate switch: it ships with the WebUI, like attachments. It relays one local service at a time; opening a new target mints a new token and drops the previous one, and so does closing it. Every request is gated on that token — the first one carries `?t=`, which becomes an HttpOnly cookie, and the WebSocket handshake inside the page is checked the same way. An answer hands a site over as a Markdown link with the `site:` scheme: `[label](site:http://127.0.0.1:4318/?t=…)`.
+The feature has no separate switch: it ships with the WebUI, like attachments. It relays one local service at a time; opening a new target mints a new token and drops the previous one, and so does closing it. Every request is gated on that token — the first one carries `nanobot_token` (or a `Nanobot-Token` header), which becomes an HttpOnly cookie, and the WebSocket handshake inside the page is checked the same way. An answer hands a site over as a Markdown link with the `site:` scheme: `[label](site:http://127.0.0.1:4318/?nanobot_token=…)`.
 
 > [!IMPORTANT]
 > HTTP/SSE MCP URLs are validated before probing or connecting, and every outgoing MCP HTTP request—including OAuth metadata, client registration, token exchange, and redirects—is validated again. `localhost`, `127.0.0.1`, RFC1918/private IPs, CGNAT/Tailscale ranges, link-local addresses, and cloud metadata endpoints are blocked by default. This can break previously working local or private HTTP MCP configs until the endpoint is explicitly allowed with `tools.ssrfWhitelist`, preferably with a single-host CIDR such as `127.0.0.1/32`, `::1/128`, or `192.168.1.50/32`. Stdio MCP servers are not affected.

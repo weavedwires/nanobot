@@ -37,10 +37,10 @@ async def test_open_returns_the_token_url_and_sets_the_target(tmp_path):
     router, server = _router(tmp_path, connection="conn")
     payload = await _open(router, "conn", "r1", "127.0.0.1:4317")
     assert payload["ok"] is True
-    assert server.target == "127.0.0.1:4317"
-    assert payload["result"]["target"] == "127.0.0.1:4317"
+    assert server.target == "http://127.0.0.1:4317"
+    assert payload["result"]["target"] == "http://127.0.0.1:4317"
     assert payload["result"]["url"] == server.url()
-    assert "?t=" in payload["result"]["url"]
+    assert "nanobot_token=" in payload["result"]["url"]
 
 
 async def test_open_rejects_a_bad_target(tmp_path):
@@ -84,3 +84,13 @@ async def test_unauthenticated_connection_cannot_open_a_site(tmp_path):
     _event, payload = router._transport.events[-1]
     assert payload["error"]["status"] == 403
     assert server.target == ""
+
+
+async def test_open_keeps_a_page_and_its_own_token_in_the_link(tmp_path):
+    router, server = _router(tmp_path, connection="conn")
+    payload = await _open(router, "conn", "r1", "http://127.0.0.1:4321/m/netfix?t=viewer")
+    url = payload["result"]["url"]
+    assert payload["ok"] is True
+    assert url.startswith(f"{server.origin()}/m/netfix?")
+    assert "t=viewer" in url
+    assert server.target == "http://127.0.0.1:4321"

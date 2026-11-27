@@ -92,11 +92,21 @@ def test_a_loopback_link_names_its_own_target():
     from nanobot.agent.site_links import loopback_target
 
     assert loopback_target("site:http://localhost:7657") == "http://127.0.0.1:7657"
-    assert loopback_target("http://127.0.0.1:4317/m/x?t=1") == "http://127.0.0.1:4317"
-    assert loopback_target("https://localhost:8443/") == "https://127.0.0.1:8443"
-    assert loopback_target("http://[::1]:9000/") == "http://::1:9000"
+    assert loopback_target("http://127.0.0.1:4317/m/x?t=1") == "http://127.0.0.1:4317/m/x?t=1"
+    assert loopback_target("https://localhost:8443/") == "https://127.0.0.1:8443/"
+    assert loopback_target("http://[::1]:9000/") == "http://::1:9000/"
     assert loopback_target("https://s.d.agent.wwire.su/?t=1") is None
     assert loopback_target("https://github.com/") is None
+
+
+def test_a_loopback_link_keeps_the_page_and_its_own_token():
+    from nanobot.agent.site_links import loopback_target
+
+    assert loopback_target("site:127.0.0.1:4321/m/netfix-dpi?t=viewer-token") == (
+        "http://127.0.0.1:4321/m/netfix-dpi?t=viewer-token"
+    )
+    assert loopback_target("http://localhost:4317/deep/path") == "http://127.0.0.1:4317/deep/path"
+    assert loopback_target("http://localhost:4317/deep/path#anchor") == "http://127.0.0.1:4317/deep/path"
 
 
 def test_with_origin_replaces_only_the_https_host():

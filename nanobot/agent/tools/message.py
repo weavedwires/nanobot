@@ -122,7 +122,7 @@ class MessageTool(Tool):
                 except ValueError:
                     opened = ""
                 if opened:
-                    resolved.append({"url": opened, "label": target.split("://", 1)[-1]})
+                    resolved.append({"url": opened, "label": urlsplit(target).netloc or target})
                     continue
             resolved.append({"url": url, "label": urlsplit(url).netloc or url})
         return resolved

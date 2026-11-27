@@ -82,14 +82,19 @@ LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
 
 
 def loopback_target(url: str) -> str | None:
-    """``127.0.0.1:7667`` for a link that names a service on this machine."""
+    """``http://127.0.0.1:7667/m/x?t=abc`` for a link naming a service on this machine.
+
+    The path and the query travel with the target: a viewer that keeps its own
+    token in the URL is opened where it points, not at the service root.
+    """
     parsed = urlsplit(parse_site_media(url) or url)
     if not parsed.hostname or parsed.hostname.lower() not in {h.strip("[]") for h in LOOPBACK_HOSTS}:
         return None
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     scheme = "https" if parsed.scheme == "https" else "http"
     host = "127.0.0.1" if parsed.hostname.lower() in {"localhost", "0.0.0.0"} else parsed.hostname
-    return f"{scheme}://{host}:{port}"
+    query = f"?{parsed.query}" if parsed.query else ""
+    return f"{scheme}://{host}:{port}{parsed.path}{query}"
 
 
 def with_origin(url: str, origin: str) -> str:
