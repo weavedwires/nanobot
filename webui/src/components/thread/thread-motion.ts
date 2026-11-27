@@ -151,6 +151,12 @@ export class ThreadMotionCoordinator {
   // Only input toward latest may resume follow; layout can also return a
   // reading position to the tail without the user scrolling forward.
   private resumeFollowArmed = false;
+  // A reader who sent the prompt or asked for the tail keeps the newest line in
+  // view while the reply grows. Scrolling away leaves this through the mode.
+  private tailFollow = false;
+  // Set once a reply outgrew the viewport: the anchored prompt must stop pulling
+  // the viewport back to itself at the next reflow above it.
+  private promptAnchorReleased = false;
 
   constructor(options: ThreadMotionCoordinatorOptions) {
     this.camera = options.camera;
@@ -168,6 +174,9 @@ export class ThreadMotionCoordinator {
   updateTurn(turnId: string | null): void {
     if (this.turnId === turnId) return;
     this.turnId = turnId;
+    // A different turn is a different reading position: only an explicit send or
+    // tail navigation arms following again.
+    this.tailFollow = false;
     // Opening a running conversation still positions its initial history once,
     // but subsequent output must not keep pulling the reader to the tail.
     if (turnId && this.mode === "follow-latest") {
@@ -192,6 +201,8 @@ export class ThreadMotionCoordinator {
   anchorSubmittedPrompt(promptId: string): void {
     this.camera.reset();
     this.resumeFollowArmed = false;
+    this.tailFollow = false;
+    this.promptAnchorReleased = false;
     this.submittedPromptId = promptId;
     this.mode = "anchor-prompt";
     this.invalidateGeometry();
@@ -250,6 +261,7 @@ export class ThreadMotionCoordinator {
   private transitionToAutoFollow(cancelCamera: boolean): void {
     if (!this.transition("resume-follow")) return;
     this.resumeFollowArmed = false;
+    this.tailFollow = true;
     if (cancelCamera) this.camera.cancel();
     this.onAutoFollow?.();
     this.invalidateGeometry();
@@ -355,6 +367,8 @@ export class ThreadMotionCoordinator {
     this.camera.reset();
     this.turnId = null;
     this.resumeFollowArmed = false;
+    this.tailFollow = false;
+    this.promptAnchorReleased = false;
     this.mode = "idle";
     this.historyNavigationPromptId = null;
     this.submittedPromptId = null;
@@ -386,12 +400,15 @@ export class ThreadMotionCoordinator {
         : transition;
     if (nextMode === this.mode) return false;
     this.mode = nextMode;
+    // Leaving the tail by any route hands the viewport back to the reader.
+    if (nextMode === "browsing-history") this.tailFollow = false;
     if (nextMode !== "navigating-history") this.historyNavigationPromptId = null;
     return true;
   }
 
   private settleLatestNavigation(): void {
     if (!this.transition("navigation-settled")) return;
+    this.tailFollow = true;
     this.invalidateGeometry();
   }
 
@@ -401,6 +418,9 @@ export class ThreadMotionCoordinator {
 
   private finishPromptAnchor(): void {
     this.mode = "reading-prompt";
+    // The sender watches the reply arrive, so the tail is what must stay in view
+    // from here on; reading above is their own scroll, which leaves this mode.
+    this.tailFollow = true;
   }
 
   private readonly flushGeometry = (): void => {
@@ -437,6 +457,16 @@ export class ThreadMotionCoordinator {
       }
       return;
     }
+    const tailGap = geometry.maxScrollTop - geometry.scrollTop;
+    if (this.tailFollow && (this.mode === "reading-prompt" || this.mode === "idle")
+      && tailGap > GEOMETRY_EPSILON_PX) {
+      // A reply longer than the viewport moves the reader past the prompt; the
+      // prompt must not reclaim the viewport when its own layout reflows later.
+      if (this.mode === "reading-prompt") this.promptAnchorReleased = true;
+      this.camera.jumpTo(geometry.maxScrollTop);
+      return;
+    }
+    if (this.promptAnchorReleased) return;
     if (geometry.promptTop !== null) {
       if (this.mode === "anchor-prompt") {
         const result = this.camera.navigateTo(geometry.promptTop);

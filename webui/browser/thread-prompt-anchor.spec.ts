@@ -120,7 +120,7 @@ test("anchors the prompt with reduced motion enabled", async ({ page }) => {
 });
 
 for (const width of [390, 1440]) for (const withHistory of [false, true]) {
-  test(`anchors a submitted prompt without following streamed text at ${width}px, history=${withHistory}`, async ({ page }) => {
+  test(`follows a streamed reply's tail until the reader scrolls away at ${width}px, history=${withHistory}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const { emit, errors, turnId } = await openThread(page, withHistory);
     const viewport = page.getByTestId("thread-message-region");
@@ -155,12 +155,16 @@ for (const width of [390, 1440]) for (const withHistory of [false, true]) {
 
     emit({ event: "delta", ...base, turn_seq: 2, text: `\n\n${"Long streamed answer line.\n\n".repeat(90)}END-FIRST-BATCH` });
     await expect(viewport).toContainText("END-FIRST-BATCH");
-    expect(await viewport.evaluate((node) => node.scrollTop)).toBeCloseTo(initialTop, 0);
-    await expect.poll(promptOffset).toBeCloseTo(initialOffset, 0);
+    // A reader parked at the tail keeps the newest line in view as the reply grows.
+    await expect.poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+      .toBeLessThanOrEqual(1);
+    expect(await viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(initialTop + 100);
 
+    // Reading above is the reader's own position: streamed text must not reclaim it.
     await viewport.hover();
-    await page.mouse.wheel(0, 360);
-    await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(initialTop + 100);
+    await page.mouse.wheel(0, -360);
+    await expect.poll(() => viewport.evaluate((node) =>
+      node.scrollHeight - node.clientHeight - node.scrollTop)).toBeGreaterThan(200);
     const readingTop = await viewport.evaluate((node) => node.scrollTop);
     emit({ event: "delta", ...base, turn_seq: 3, text: `\n\n${"More streamed text.\n\n".repeat(30)}END-SECOND-BATCH` });
     await expect(viewport).toContainText("END-SECOND-BATCH");
@@ -169,14 +173,17 @@ for (const width of [390, 1440]) for (const withHistory of [false, true]) {
     await page.getByRole("button", { name: "Scroll to bottom" }).click();
     await expect.poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
       .toBeLessThanOrEqual(0.5);
-    const bottomTop = await viewport.evaluate((node) => node.scrollTop);
     emit({ event: "delta", ...base, turn_seq: 4, text: `\n\n${"New text after navigation.\n\n".repeat(20)}END-THIRD-BATCH` });
     await expect(viewport).toContainText("END-THIRD-BATCH");
-    expect(await viewport.evaluate((node) => node.scrollTop)).toBeCloseTo(bottomTop, 0);
+    // Asking for the bottom puts the reader back at the tail, so it follows again.
+    await expect.poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+      .toBeLessThanOrEqual(1);
     emit({ event: "stream_end", ...base, turn_seq: 5 });
     emit({ event: "turn_end", chat_id: chatId, turn_id: turnId, turn_seq: 6 });
     await expect(page.getByRole("button", { name: "Stop response" })).toHaveCount(0);
-    expect(await viewport.evaluate((node) => node.scrollTop)).toBeCloseTo(bottomTop, 0);
+    // Completion keeps the tail in view instead of pulling back to the prompt.
+    await expect.poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+      .toBeLessThanOrEqual(48);
     expect(errors).toEqual([]);
   });
 }

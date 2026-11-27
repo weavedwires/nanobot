@@ -101,7 +101,7 @@ function motionHarness(initial?: Partial<ThreadMotionGeometry>) {
 }
 
 describe("ThreadMotionCoordinator", () => {
-  it("coalesces anchoring, ignores output below the prompt, and corrects reflow above it", () => {
+  it("keeps a growing reply's tail in view after the submitted prompt anchors", () => {
     const { camera, coordinator, measure, scheduler, advanceFrame, setGeometry, settleCamera } = motionHarness();
     coordinator.updateTurn("turn-1");
     coordinator.anchorSubmittedPrompt("prompt-1");
@@ -113,24 +113,37 @@ describe("ThreadMotionCoordinator", () => {
 
     settleCamera();
     expect(coordinator.snapshot().mode).toBe("reading-prompt");
-    setGeometry({ scrollHeight: 2_200 });
+    setGeometry({ scrollTop: 404, scrollHeight: 904 });
     coordinator.invalidateGeometry();
     advanceFrame();
     expect(camera.jumpTo).not.toHaveBeenCalled();
 
-    coordinator.updateTurn(null);
-    setGeometry({ scrollHeight: 2_400, promptTop: 620 });
+    setGeometry({ scrollTop: 404, scrollHeight: 2_200 });
     coordinator.reconcileObservedGeometry();
     expect(measure).toHaveBeenLastCalledWith("prompt-1", true);
-    expect(camera.jumpTo).toHaveBeenCalledWith(620);
-    expect(camera.navigateTo).toHaveBeenCalledOnce();
+    expect(camera.jumpTo).toHaveBeenLastCalledWith(1_700);
+
+    // The prompt anchor must not reclaim the viewport from a longer reply.
+    setGeometry({ promptTop: 620, scrollHeight: 2_400 });
+    coordinator.reconcileObservedGeometry();
+    expect(camera.jumpTo).toHaveBeenLastCalledWith(1_900);
+
+    coordinator.takeUserControl();
+    camera.jumpTo.mockClear();
+    setGeometry({ scrollTop: 900, scrollHeight: 2_600 });
+    coordinator.reconcileObservedGeometry();
+    expect(camera.jumpTo).not.toHaveBeenCalled();
+    expect(coordinator.snapshot().mode).toBe("browsing-history");
   });
 
   it("corrects reflow after a submitted prompt settles without animation", () => {
     const { camera, coordinator, advanceFrame, setGeometry, setNextNavigationResult } = motionHarness({ promptTop: 400 });
     setNextNavigationResult("settled");
+    coordinator.updateTurn("turn-1");
     coordinator.anchorSubmittedPrompt("prompt-1");
     advanceFrame();
+    // A completed reply that still fits keeps its prompt anchored through reflow.
+    coordinator.updateTurn(null);
     setGeometry({ promptTop: 520 });
     coordinator.reconcileObservedGeometry();
     expect(camera.jumpTo).toHaveBeenCalledWith(520);
@@ -159,24 +172,26 @@ describe("ThreadMotionCoordinator", () => {
     },
   );
 
-  it("does not resume streaming follow when the reader reaches the tail", () => {
+  it("resumes tail following when the reader scrolls back to the tail", () => {
     const { camera, coordinator, onAutoFollow, advanceFrame, setGeometry, settleCamera } = motionHarness();
     coordinator.updateTurn("turn-1");
     coordinator.anchorSubmittedPrompt("prompt-1");
     advanceFrame();
     settleCamera();
     coordinator.handleUserScrollIntent(true);
+    expect(coordinator.snapshot().mode).toBe("browsing-history");
+    camera.jumpTo.mockClear();
+    setGeometry({ scrollHeight: 2_400 });
+    coordinator.reconcileObservedGeometry();
+    expect(camera.jumpTo).not.toHaveBeenCalled();
+
     coordinator.handleUserScrollIntent(true, true);
     expect(coordinator.observeScroll(true)).toBe("automatic");
     expect(onAutoFollow).toHaveBeenCalledTimes(1);
     expect(coordinator.snapshot().mode).toBe("idle");
-    camera.jumpTo.mockClear();
-    camera.navigateTo.mockClear();
-    setGeometry({ scrollHeight: 2_400 });
-    coordinator.invalidateGeometry();
-    advanceFrame();
-    expect(camera.jumpTo).not.toHaveBeenCalled();
-    expect(camera.navigateTo).not.toHaveBeenCalled();
+    setGeometry({ scrollHeight: 2_600 });
+    coordinator.reconcileObservedGeometry();
+    expect(camera.jumpTo).toHaveBeenLastCalledWith(2_100);
   });
 
   it("stops idle tail following when a running turn is restored", () => {
@@ -241,7 +256,7 @@ describe("ThreadMotionCoordinator", () => {
     expect(camera.jumpTo).not.toHaveBeenCalled();
   });
 
-  it("retargets explicit latest navigation while moving, then stops following", () => {
+  it("retargets explicit latest navigation while moving, then follows the tail", () => {
     const { camera, coordinator, advanceFrame, setCameraFollowing, setGeometry } = motionHarness();
     coordinator.updateTurn("turn-1");
     coordinator.anchorSubmittedPrompt("prompt-1");
@@ -260,7 +275,7 @@ describe("ThreadMotionCoordinator", () => {
     setGeometry({ scrollTop: 1_600, scrollHeight: 2_300 });
     coordinator.invalidateGeometry();
     advanceFrame();
-    expect(camera.jumpTo).not.toHaveBeenCalled();
+    expect(camera.jumpTo).toHaveBeenLastCalledWith(1_800);
   });
 
   it("keeps history navigation in control through turn completion", () => {

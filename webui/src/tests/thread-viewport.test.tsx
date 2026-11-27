@@ -565,12 +565,17 @@ describe("ThreadViewport", () => {
       mockPromptPosition(scroller, canonical, 520);
       clock.frame(0);
       clock.frame(300);
+      if (timing === "after settlement") {
+        // A settled anchor yields to the tail once the reply outgrew the viewport.
+        expect(scroller.scrollTop).toBe(800);
+        return;
+      }
       expect(scroller.scrollTop).toBe(472);
       expect(canonical.getBoundingClientRect().top).toBe(48);
     },
   );
 
-  it("preserves the prompt through output, composer growth and reflow until the reader takes control", () => {
+  it("follows the reply's tail through output and composer growth until the reader takes control", () => {
     const clock = controlAnimationFrames();
     const resizeObserver = stubResizeObserver();
     try {
@@ -594,7 +599,7 @@ describe("ThreadViewport", () => {
       mockScrollGeometry(scroller, 2_100, 500, scroller.scrollTop);
       rerender(viewport([...submittedMessages, { ...submittedAnswer, isStreaming: true }]));
       clock.frame(0);
-      expect(scroller.scrollTop).toBe(1_372);
+      expect(scroller.scrollTop).toBe(1_600);
 
       const composerDock = screen.getByTestId("thread-composer-dock");
       const observer = resizeObserver.observers.find((candidate) => candidate.elements.includes(composerDock))!;
@@ -603,19 +608,18 @@ describe("ThreadViewport", () => {
       composerDock.getBoundingClientRect = () => DOMRect.fromRect({ y: 400, width: 800, height: 240 });
       mockScrollGeometry(scroller, 2_300, 400, scroller.scrollTop);
       notifyResize();
-      expect(scroller.scrollTop).toBe(1_372);
+      expect(scroller.scrollTop).toBe(1_900);
 
       mockScrollGeometry(scroller, 2_548, 400, scroller.scrollTop);
       rerender(viewport([...submittedMessages, { ...submittedAnswer, content: "final answer" }], false));
       clock.frame(0);
-      expect(scroller.scrollTop).toBe(1_372);
+      // Completion ends the turn, which hands later reflow back to the reader.
+      expect(scroller.scrollTop).toBe(1_900);
 
-      // Reflow above the prompt changes its document position, not its reading position.
       mockScrollGeometry(scroller, 3_220, 400, scroller.scrollTop);
       mockPromptPosition(scroller, prompt, 2_092);
       notifyResize();
-      expect(scroller.scrollTop).toBe(2_044);
-      expect(prompt.getBoundingClientRect().top).toBe(48);
+      expect(scroller.scrollTop).toBe(1_900);
 
       fireEvent.wheel(scroller, { deltaY: -100 });
       scroller.scrollTop = 1_000;
@@ -630,7 +634,7 @@ describe("ThreadViewport", () => {
     }
   });
 
-  it.each(["wheel", "touch"])("lets %s interrupt anchoring without resuming output follow at the tail", (input) => {
+  it.each(["wheel", "touch"])("lets %s interrupt anchoring and resumes following once the reader is back at the tail", (input) => {
     const clock = controlAnimationFrames();
     const threaded = [...submittedMessages, submittedAnswer];
     const { container, rerender } = render(<ThreadViewport messages={threaded} isStreaming />);
@@ -669,7 +673,7 @@ describe("ThreadViewport", () => {
     mockScrollGeometry(scroller, 2_100, 500, scroller.scrollTop);
     act(() => window.dispatchEvent(new Event("resize")));
     clock.frame(0);
-    expect(scroller.scrollTop).toBe(1_404);
+    expect(scroller.scrollTop).toBe(1_600);
   });
 
   it("keeps uncommanded scrolling user-owned through layout changes and a tail reversal", async () => {
