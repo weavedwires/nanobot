@@ -10,6 +10,8 @@ from loguru import logger
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
 from nanobot.agent.site_links import resolve_site, site_markdown, split_site_media
+
+SITE_BUTTON_CHANNELS = {"telegram"}
 from nanobot.agent.tools.context import ToolContext, current_request_context
 from nanobot.agent.tools.path_utils import resolve_workspace_path
 from nanobot.agent.tools.schema import ArraySchema, StringSchema, tool_parameters_schema
@@ -223,8 +225,17 @@ class MessageTool(Tool):
             sites = [url for url, _label in resolved]
             site_links = [{"url": url, "label": label} for url, label in resolved]
             if sites:
-                links = site_markdown(sites)
-                content = f"{content}\n\n{links}" if content.strip() else links
+                # Only the WebUI draws an iframe from the link. A channel with
+                # an inline keyboard gets a button instead, and a channel with
+                # neither gets the bare URL it can still link.
+                if channel == "websocket":
+                    links = f"\n\n{site_markdown(sites)}" if content.strip() else site_markdown(sites)
+                elif channel in SITE_BUTTON_CHANNELS:
+                    bare = [url for url in sites if not url.lower().startswith("https://")]
+                    links = ("\n\n" if content.strip() else "") + "\n".join(bare) if bare else ""
+                else:
+                    links = ("\n\n" if content.strip() else "") + "\n".join(sites)
+                content = f"{content}{links}"
                 media = cast(list[str], files) or None
             else:
                 media = cast(list[str], files)

@@ -194,3 +194,41 @@ async def test_every_open_mints_a_fresh_token(tmp_path):
             await session.close()
     finally:
         await server.stop()
+
+
+async def test_telegram_gets_a_button_without_the_markdown_label(tmp_path, monkeypatch):
+    import json
+
+    from nanobot.agent.tools.message import MessageTool
+
+    state = tmp_path / "site-preview.json"
+    state.write_text(json.dumps({"target": "https://127.0.0.1:7667", "token": "x"}), encoding="utf-8")
+    monkeypatch.setenv("NANOBOT_SITE_STATE", str(state))
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    tool = MessageTool(send_callback=send, default_channel="telegram", default_chat_id="1",
+                       workspace=tmp_path, restrict_to_workspace=False)
+    await tool.execute(content="Консоль", media=[f"site:{URL}"])
+
+    assert "Сайт" not in sent[0].content
+    assert "site:" not in sent[0].content
+    assert sent[0].metadata["site_links"] == [{"url": URL, "label": "127.0.0.1:7667"}]
+
+
+async def test_websocket_still_gets_the_embed_link(tmp_path):
+    from nanobot.agent.tools.message import MessageTool
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    tool = MessageTool(send_callback=send, default_channel="websocket", default_chat_id="1",
+                       workspace=tmp_path, restrict_to_workspace=False)
+    await tool.execute(content="Консоль", media=[f"site:{URL}"])
+
+    assert f"[Сайт](site:{URL})" in sent[0].content
