@@ -9,7 +9,7 @@ from typing import Any, cast
 from loguru import logger
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
-from nanobot.agent.site_links import site_markdown, split_site_media
+from nanobot.agent.site_links import site_markdown, site_metadata, split_site_media
 from nanobot.agent.tools.context import ToolContext, current_request_context
 from nanobot.agent.tools.path_utils import resolve_workspace_path
 from nanobot.agent.tools.schema import ArraySchema, StringSchema, tool_parameters_schema
@@ -216,8 +216,10 @@ class MessageTool(Tool):
         if not self._send_callback:
             return ToolResult.error("Error: Message sending not configured")
 
+        site_links: list[dict[str, str]] = []
         if media:
             sites, files = split_site_media(media)
+            site_links = site_metadata(sites)
             if sites:
                 links = site_markdown(sites)
                 content = f"{content}\n\n{links}" if content.strip() else links
@@ -231,6 +233,8 @@ class MessageTool(Tool):
                 return ToolResult.error(f"Error: media path is not allowed: {str(e)}")
 
         metadata = dict(default_metadata) if same_target else {}
+        if site_links:
+            metadata["site_links"] = site_links
         if message_id:
             metadata["message_id"] = message_id
         if media:

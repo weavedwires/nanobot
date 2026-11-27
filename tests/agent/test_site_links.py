@@ -86,3 +86,24 @@ async def test_message_tool_leaves_a_plain_url_as_a_link_only(tmp_path):
     assert len(sent) == 1
     assert "[Сайт]" not in sent[0].content
     assert [str(item) for item in sent[0].media] == ["https://example.com/page"]
+
+
+def test_label_follows_the_relay_state(tmp_path, monkeypatch):
+    import json
+    from nanobot.agent.site_links import site_label, site_metadata, with_origin
+
+    state = tmp_path / "site-preview.json"
+    state.write_text(json.dumps({"target": "127.0.0.1:4317", "token": "x"}), encoding="utf-8")
+    monkeypatch.setenv("NANOBOT_SITE_STATE", str(state))
+
+    assert site_label(URL) == "127.0.0.1:4317"
+    assert site_metadata([URL]) == [{"url": URL, "label": "127.0.0.1:4317"}]
+    assert with_origin(URL, "https://mini.example/") == "https://mini.example/?t=abc_DEF-123"
+    assert with_origin(URL, "http://plain.example") == URL
+
+
+def test_label_falls_back_to_the_url_host(tmp_path, monkeypatch):
+    from nanobot.agent.site_links import site_label
+
+    monkeypatch.setenv("NANOBOT_SITE_STATE", str(tmp_path / "missing.json"))
+    assert site_label(URL) == "s.d.agent.wwire.su"

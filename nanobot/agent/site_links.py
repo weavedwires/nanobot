@@ -9,8 +9,11 @@ is not an http(s) URL.
 from __future__ import annotations
 
 import re
+import json
+import os
+from pathlib import Path
 from typing import Iterable
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 SITE_PREFIXES = ("site://", "site:")
 _TRIM = " \t\r\n\"'`«»“”„<>[](){}"
@@ -76,3 +79,38 @@ def split_site_media(media: Iterable[object]) -> tuple[list[str], list[object]]:
 def site_markdown(urls: Iterable[str]) -> str:
     """Render sites the WebUI embeds, one link per line."""
     return "\n".join(f"[Сайт](site:{url})" for url in urls)
+
+
+def relay_state_path() -> Path:
+    override = os.environ.get("NANOBOT_SITE_STATE", "").strip()
+    return Path(override) if override else Path.home() / ".nanobot" / "site-preview.json"
+
+
+def site_label(url: str) -> str:
+    """Name a site the way it was opened: the relay's active target."""
+    target = ""
+    try:
+        payload = json.loads(relay_state_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        payload = {}
+    if isinstance(payload, dict):
+        candidate = payload.get("target")
+        if isinstance(candidate, str):
+            target = candidate
+    return target or urlsplit(url).netloc or url
+
+
+def site_metadata(urls: Iterable[str]) -> list[dict[str, str]]:
+    return [{"url": url, "label": site_label(url)} for url in urls]
+
+
+def with_origin(url: str, origin: str) -> str:
+    """Point a site link at the origin Telegram is allowed to open."""
+    origin = origin.strip().rstrip("/")
+    if not origin:
+        return url
+    parsed = urlsplit(url)
+    replacement = urlsplit(origin)
+    if replacement.scheme != "https":
+        return url
+    return urlunsplit((replacement.scheme, replacement.netloc, parsed.path, parsed.query, parsed.fragment))
