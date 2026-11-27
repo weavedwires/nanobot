@@ -344,3 +344,19 @@ async def test_redirects_are_resolved_by_the_relay(tmp_path):
         await server.stop()
         await start_runner.cleanup()
         await landing_runner.cleanup()
+
+
+def test_gate_cookie_is_samesite_none_when_served_over_https(tmp_path):
+    server = SitePreviewServer(SitePreviewSettings(secure_cookies=True), tmp_path / "state.json")
+    server._token = "tok"
+    header = server._cookie_header()
+    assert "SameSite=None" in header
+    assert "Secure" in header
+
+
+def test_gate_cookie_is_lax_on_plain_loopback(tmp_path):
+    server = SitePreviewServer(SitePreviewSettings(secure_cookies=False), tmp_path / "state.json")
+    server._token = "tok"
+    header = server._cookie_header()
+    assert "SameSite=Lax" in header
+    assert "Secure" not in header

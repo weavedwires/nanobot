@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from typing import Iterable
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 SITE_PREFIXES = ("site://", "site:")
 _TRIM = " \t\r\n\"'`«»“”„<>[](){}"
@@ -76,3 +76,29 @@ def split_site_media(media: Iterable[object]) -> tuple[list[str], list[object]]:
 def site_markdown(urls: Iterable[str]) -> str:
     """Render sites the WebUI embeds, one link per line."""
     return "\n".join(f"[Сайт](site:{url})" for url in urls)
+
+
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
+
+
+def loopback_target(url: str) -> str | None:
+    """``127.0.0.1:7667`` for a link that names a service on this machine."""
+    parsed = urlsplit(parse_site_media(url) or url)
+    if not parsed.hostname or parsed.hostname.lower() not in {h.strip("[]") for h in LOOPBACK_HOSTS}:
+        return None
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    scheme = "https" if parsed.scheme == "https" else "http"
+    host = "127.0.0.1" if parsed.hostname.lower() in {"localhost", "0.0.0.0"} else parsed.hostname
+    return f"{scheme}://{host}:{port}"
+
+
+def with_origin(url: str, origin: str) -> str:
+    """Point a site link at the origin Telegram is allowed to open."""
+    origin = origin.strip().rstrip("/")
+    if not origin:
+        return url
+    parsed = urlsplit(url)
+    replacement = urlsplit(origin)
+    if replacement.scheme != "https":
+        return url
+    return urlunsplit((replacement.scheme, replacement.netloc, parsed.path, parsed.query, parsed.fragment))

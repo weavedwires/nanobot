@@ -25,6 +25,7 @@ from telegram import (
     ReplyParameters,
     Update,
     User,
+    WebAppInfo,
 )
 from telegram.error import BadRequest, InvalidToken, NetworkError, RetryAfter, TimedOut
 from telegram.ext import (
@@ -37,6 +38,7 @@ from telegram.ext import (
 )
 from telegram.request import BaseRequest, HTTPXRequest
 
+from nanobot.agent.site_links import with_origin
 from nanobot.bus.delivery import ChannelNotReadyError, DeliveryRejectedError
 from nanobot.bus.events import OutboundMessage
 from nanobot.bus.outbound_events import ProgressEvent
@@ -496,6 +498,9 @@ class TelegramConfig(Base):
     pool_timeout: float = 5.0
     streaming: bool = True
     inline_keyboards: bool = False
+    # Public origin a site link is opened from as a Mini App; empty = the
+    # WebUI site preview origin. Telegram accepts https only.
+    mini_app_origin: str = ""
     # Bot API 10.0 guest mode: answer users in chats the bot is not a member of.
     guest_mode: bool = False
     # Edit the guest message while it works (answerGuestQuery + editMessageText).
@@ -1286,13 +1291,18 @@ class TelegramChannel(BaseChannel):
         if msg.content and msg.content != "[empty message]":
             render_as_blockquote = bool(progress_event and progress_event.tool_hint)
             buttons = cast(list[list[str]], getattr(msg, "buttons", None) or [])
-            reply_markup = self._build_keyboard(buttons) if buttons else None
+            site_links = [item for item in (msg.metadata or {}).get("site_links", []) if isinstance(item, dict)]
+            reply_markup = self._build_keyboard(buttons, site_links) if (buttons or site_links) else None
             text = msg.content
             if msg.metadata.get("render_as") == "text":
                 text = _telegram_command_text(text)
             # Fallback: no native keyboard → splice labels into the message so the choices survive.
             if buttons and reply_markup is None:
                 text = f"{text}\n\n{self._buttons_as_text(buttons)}"
+            if site_links and reply_markup is None:
+                bare = [item.get("url", "") for item in site_links if item.get("url")]
+                if bare:
+                    text = f"{text}\n\n" + "\n".join(bare)
 
             # Bot API 10.1 rich fast-path: send raw markdown via sendRichMessage.
             # All non-blockquote content tries rich first; _rich_send_disabled
@@ -2536,14 +2546,23 @@ class TelegramChannel(BaseChannel):
 
         return ""
 
-    def _build_keyboard(self, buttons: list[list[str]]) -> InlineKeyboardMarkup | None:
-        if not buttons or not self.config.inline_keyboards:
+    def _build_keyboard(
+        self, buttons: list[list[str]], site_links: list[dict[str, str]] | None = None,
+    ) -> InlineKeyboardMarkup | None:
+        if not self.config.inline_keyboards and not site_links:
             return None
-        keyboard = [
-            [InlineKeyboardButton(label, callback_data=self._safe_callback_data(label)) for label in row]
-            for row in buttons
-        ]
-        return InlineKeyboardMarkup(keyboard)
+        rows: list[list[InlineKeyboardButton]] = []
+        if buttons and self.config.inline_keyboards:
+            rows.extend(
+                [InlineKeyboardButton(label, callback_data=self._safe_callback_data(label)) for label in row]
+                for row in buttons
+            )
+        for link in site_links or []:
+            url = with_origin(link.get("url", ""), self.config.mini_app_origin)
+            if not url.lower().startswith("https://"):
+                continue
+            rows.append([InlineKeyboardButton(link.get("label") or "Сайт", web_app=WebAppInfo(url=url))])
+        return InlineKeyboardMarkup(rows) if rows else None
 
     @staticmethod
     def _safe_callback_data(label: str) -> str:

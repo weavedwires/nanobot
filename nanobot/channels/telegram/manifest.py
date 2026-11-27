@@ -24,6 +24,7 @@ SETUP_SPEC = ChannelSetupSpec(
         "webhookPath": field(default="/telegram"),
         "webhookSecretToken": field("secret"),
         "webhookMaxConnections": field("int", default=4),
+        "miniAppOrigin": field(default=""),
     },
     required=(required("token"),),
     official_url="https://t.me/BotFather",

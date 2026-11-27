@@ -5,11 +5,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from loguru import logger
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
-from nanobot.agent.site_links import site_markdown, split_site_media
+from nanobot.agent.site_links import loopback_target, site_markdown, split_site_media
 from nanobot.agent.tools.context import ToolContext, current_request_context
 from nanobot.agent.tools.path_utils import resolve_workspace_path
 from nanobot.agent.tools.schema import ArraySchema, StringSchema, tool_parameters_schema
@@ -74,8 +75,10 @@ class MessageTool(Tool):
         default_message_id: str | None = None,
         workspace: str | Path | None = None,
         restrict_to_workspace: bool = False,
+        site_preview: Any | None = None,
     ):
         self._send_callback = send_callback
+        self._site_preview = site_preview
         self._workspace = (
             Path(workspace).expanduser() if workspace is not None else get_workspace_path()
         )
@@ -96,11 +99,28 @@ class MessageTool(Tool):
             send_callback=send_callback,
             workspace=ctx.workspace,
             restrict_to_workspace=ctx.config.restrict_to_workspace,
+            site_preview=ctx.site_preview,
         )
 
     def set_send_callback(self, callback: Callable[[OutboundMessage], Awaitable[None]]) -> None:
         """Set the callback for sending messages."""
         self._send_callback = callback
+
+    def _resolve_sites(self, urls: list[str]) -> list[dict[str, str]]:
+        """Open loopback targets on the shared relay; keep other http(s) URLs as-is."""
+        resolved: list[dict[str, str]] = []
+        for url in urls:
+            target = loopback_target(url)
+            if target is not None and self._site_preview is not None:
+                try:
+                    opened = self._site_preview.open(target)
+                except ValueError:
+                    opened = ""
+                if opened:
+                    resolved.append({"url": opened, "label": target.split("://", 1)[-1]})
+                    continue
+            resolved.append({"url": url, "label": urlsplit(url).netloc or url})
+        return resolved
 
     def set_suppress_delivery(self, active: bool) -> Token[bool]:
         """Acknowledge but don't deliver tool sends (heartbeat internal check)."""
@@ -216,11 +236,20 @@ class MessageTool(Tool):
         if not self._send_callback:
             return ToolResult.error("Error: Message sending not configured")
 
+        site_links: list[dict[str, str]] = []
         if media:
             sites, files = split_site_media(media)
             if sites:
-                links = site_markdown(sites)
-                content = f"{content}\n\n{links}" if content.strip() else links
+                site_links = self._resolve_sites(sites)
+                urls = [link["url"] for link in site_links]
+                if channel == "websocket":
+                    links = site_markdown(urls)
+                    content = f"{content}\n\n{links}" if content.strip() else links
+                elif channel == "telegram":
+                    pass  # the channel renders the links as Mini App buttons
+                else:
+                    bare = "\n".join(urls)
+                    content = f"{content}\n\n{bare}" if content.strip() else bare
                 media = cast(list[str], files) or None
             else:
                 media = cast(list[str], files)
@@ -231,6 +260,8 @@ class MessageTool(Tool):
                 return ToolResult.error(f"Error: media path is not allowed: {str(e)}")
 
         metadata = dict(default_metadata) if same_target else {}
+        if site_links and channel == "telegram":
+            metadata["site_links"] = site_links
         if message_id:
             metadata["message_id"] = message_id
         if media:

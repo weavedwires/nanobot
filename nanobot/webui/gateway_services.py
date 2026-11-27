@@ -55,6 +55,20 @@ class GatewayServices:
     local_trigger_pending_ids: Callable[[str], set[str]] | None
 
 
+def build_site_preview(config: WebSocketConfig) -> SitePreviewServer:
+    """The one relay that serves embedded sites to every channel."""
+    return SitePreviewServer(
+        SitePreviewSettings(
+            host=config.site_preview.host,
+            port=config.site_preview.port,
+            public_origin=config.site_preview.public_origin,
+            secure_cookies=config.site_preview.secure_cookies,
+            frame_ancestors=tuple(config.site_preview.frame_ancestors),
+        ),
+        get_config_path().parent / "site-preview.json",
+    )
+
+
 def build_gateway_services(
     *,
     config: WebSocketConfig,
@@ -82,6 +96,7 @@ def build_gateway_services(
     recovery_action: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     subagent_manager: SubagentManager | None = None,
     discard_session: Callable[[str], Awaitable[None]] | None = None,
+    site_preview: SitePreviewServer | None = None,
     logger: Any = default_logger,
 ) -> GatewayServices:
     settings = WebUISettingsServices.create(
@@ -110,16 +125,8 @@ def build_gateway_services(
     uploads = AttachmentHTTP(AttachmentStore(
         get_media_dir("websocket"), limits=ingress.attachments,
     ))
-    site_preview = SitePreviewServer(
-        SitePreviewSettings(
-            host=config.site_preview.host,
-            port=config.site_preview.port,
-            public_origin=config.site_preview.public_origin,
-            secure_cookies=config.site_preview.secure_cookies,
-            frame_ancestors=tuple(config.site_preview.frame_ancestors),
-        ),
-        get_config_path().parent / "site-preview.json",
-    )
+    if site_preview is None:
+        site_preview = build_site_preview(config)
     transcripts = WebUITranscriptRecorder(session_manager, log=logger)
     workspaces = WebUIWorkspaceController(
         session_manager=session_manager,

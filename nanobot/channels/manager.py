@@ -119,6 +119,7 @@ class ChannelManager:
         webui_subagent_manager: SubagentManager | None = None,
         webui_discard_session: Callable[[str], Awaitable[None]] | None = None,
         config_path: Path | None = None,
+        site_preview: Any | None = None,
     ):
         if config_path is None:
             from nanobot.config.loader import get_config_path
@@ -144,6 +145,7 @@ class ChannelManager:
         self._webui_recovery_action = webui_recovery_action
         self._webui_subagent_manager = webui_subagent_manager
         self._webui_discard_session = webui_discard_session
+        self._site_preview = site_preview
         self.channels: dict[str, BaseChannel] = {}
         self._channel_owners: dict[str, str] = {}
         self._channel_runtime_specs: dict[str, tuple[str, str]] = {}
@@ -235,6 +237,7 @@ class ChannelManager:
                 recovery_action=self._webui_recovery_action,
                 subagent_manager=self._webui_subagent_manager,
                 discard_session=self._webui_discard_session,
+                site_preview=self._site_preview,
                 logger=logger,
             )
             kwargs["gateway"] = gateway

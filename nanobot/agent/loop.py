@@ -333,6 +333,7 @@ class AgentLoop:
         recovery_admission: RecoveryAdmission | None = None,
         message_time_stamps: bool = False,
         builtin_assembly: Callable[[SessionManager, MessageBus, ToolRegistry, CommandRouter], ExecutionPolicy] | None = None,
+        site_preview: Any | None = None,
     ):
         from nanobot.config.schema import ToolsConfig
 
@@ -348,6 +349,7 @@ class AgentLoop:
         else:
             self.turn_delivery_factory = TurnDeliveryFactory(bus)
         self.runtime_event_publisher = self.turn_delivery_factory.runtime_event_publisher
+        self.site_preview = site_preview
         self.channels_config = channels_config
         self.message_time_stamps = message_time_stamps
         self.restart_mode = restart_mode
@@ -694,6 +696,7 @@ class AgentLoop:
             timezone=self.context.timezone or "UTC",
             workspace_sandbox=self.workspace_scopes.sandbox_status,
             runtime_control=runtime_control,
+            site_preview=self.site_preview,
         )
         loader = ToolLoader()
         registered = loader.load(ctx, self.tools)

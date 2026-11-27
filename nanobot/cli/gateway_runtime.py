@@ -474,6 +474,8 @@ def _run_claimed_gateway(
     from nanobot.triggers.local_runner import run_local_trigger_queue
     from nanobot.triggers.local_store import LocalTriggerStore
     from nanobot.webui.recovery import RecoveryCoordinator
+    from nanobot.channels.websocket.runtime import WebSocketConfig
+    from nanobot.webui.gateway_services import build_site_preview
 
     webui_url = _webui_browser_url(config)
     gateway_host_for_browser = _host_for_local_browser(config.gateway.host)
@@ -501,6 +503,9 @@ def _run_claimed_gateway(
     )
     sync_workspace_templates(config.workspace_path)
     bus = MessageBus()
+    site_preview = build_site_preview(
+        WebSocketConfig.model_validate(getattr(config.channels, "websocket", None) or {})
+    )
     fallback_model_observer = build_webui_fallback_model_observer(bus)
 
     def _observe_provider(snapshot: ProviderSnapshot) -> ProviderSnapshot:
@@ -584,6 +589,7 @@ def _run_claimed_gateway(
         recovery_admission=recovery,
         mcp_provider=mcp_provider,
         builtin_assembly=install_goal,
+        site_preview=site_preview,
     )
 
     def _schedule_webui_background(awaitable: Awaitable[None]) -> None:
@@ -750,6 +756,7 @@ def _run_claimed_gateway(
         webui_subagent_manager=agent.subagents,
         webui_discard_session=agent.discard_session,
         config_path=Path(config_path),
+        site_preview=site_preview,
     )
 
     async def _pick_heartbeat_target() -> tuple[str, str]:
@@ -931,6 +938,10 @@ def _run_claimed_gateway(
                 # external listener has started. Keep that work parked too.
                 startup_gate.enter_context(bus.admission.pause_before_start())
             await cron.start()
+            try:
+                await site_preview.start()
+            except OSError:
+                logger.exception("Site preview could not bind; embedded sites stay unavailable")
             async def _run_agent() -> None:
                 try:
                     await bus.admission.wait_until_open()
@@ -1057,6 +1068,10 @@ def _run_claimed_gateway(
                     runtime_tasks,
                 )
                 await bus.drain()
+                try:
+                    await site_preview.stop()
+                except Exception:
+                    logger.warning("Site preview stop failed", exc_info=True)
             finally:
                 # On a failed/aborted startup, keep intake closed until all
                 # runtime consumers have been cancelled and cleanup finished.

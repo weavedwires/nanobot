@@ -180,9 +180,11 @@ class SitePreviewServer:
             self._session = None
 
     def _cookie_header(self) -> str:
-        parts = [f"{COOKIE_NAME}={self._token}", "Path=/", "HttpOnly", "SameSite=Lax"]
+        parts = [f"{COOKIE_NAME}={self._token}", "Path=/", "HttpOnly"]
         if self.settings.secure_cookies:
-            parts.append("Secure")
+            parts.extend(("Secure", "SameSite=None"))
+        else:
+            parts.append("SameSite=Lax")
         return "; ".join(parts)
 
     def _redirect_without(self, request: web.Request, param: str) -> web.Response:

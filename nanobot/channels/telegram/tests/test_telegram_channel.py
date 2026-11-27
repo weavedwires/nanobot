@@ -3478,3 +3478,28 @@ async def test_compaction_notices_are_tracked_per_compaction_id() -> None:
         chat_id=999, message_id=101, text="Context compacted.",
     )
     assert channel._compaction_notices == {("999", "c2"): 202}
+
+
+def test_site_links_become_a_web_app_button() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"]),
+        MessageBus(),
+    )
+    markup = channel._build_keyboard([], [
+        {"url": "https://s.d.agent.wwire.su/?t=tok", "label": "127.0.0.1:7667"},
+        {"url": "https://example.com/docs", "label": "example.com"},
+    ])
+    rows = markup.inline_keyboard
+    assert rows[0][0].text == "127.0.0.1:7667"
+    assert rows[0][0].web_app.url == "https://s.d.agent.wwire.su/?t=tok"
+    assert rows[1][0].text == "example.com"
+    assert rows[1][0].web_app.url == "https://example.com/docs"
+
+
+def test_site_button_honours_mini_app_origin() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"], mini_app_origin="https://mini.example/"),
+        MessageBus(),
+    )
+    markup = channel._build_keyboard([], [{"url": "https://s.d.agent.wwire.su/?t=abc", "label": "Сайт"}])
+    assert markup.inline_keyboard[0][0].web_app.url == "https://mini.example/?t=abc"
