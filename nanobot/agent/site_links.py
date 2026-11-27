@@ -9,11 +9,8 @@ is not an http(s) URL.
 from __future__ import annotations
 
 import re
-import json
-import os
-from pathlib import Path
 from typing import Iterable
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 SITE_PREFIXES = ("site://", "site:")
 _TRIM = " \t\r\n\"'`«»“”„<>[](){}"
@@ -79,95 +76,3 @@ def split_site_media(media: Iterable[object]) -> tuple[list[str], list[object]]:
 def site_markdown(urls: Iterable[str]) -> str:
     """Render sites the WebUI embeds, one link per line."""
     return "\n".join(f"[Сайт](site:{url})" for url in urls)
-
-
-def relay_state_path() -> Path:
-    override = os.environ.get("NANOBOT_SITE_STATE", "").strip()
-    return Path(override) if override else Path.home() / ".nanobot" / "site-preview.json"
-
-
-def site_label(url: str) -> str:
-    """Name a site the way it was opened: the relay's active target."""
-    target = ""
-    try:
-        payload = json.loads(relay_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        payload = {}
-    if isinstance(payload, dict):
-        candidate = payload.get("target")
-        if isinstance(candidate, str):
-            target = candidate
-    label = target.split("://", 1)[-1] if target else ""
-    return label or urlsplit(url).netloc or url
-
-
-def site_metadata(urls: Iterable[str]) -> list[dict[str, str]]:
-    return [{"url": url, "label": site_label(url)} for url in urls]
-
-
-def with_origin(url: str, origin: str) -> str:
-    """Point a site link at the origin Telegram is allowed to open."""
-    origin = origin.strip().rstrip("/")
-    if not origin:
-        return url
-    parsed = urlsplit(url)
-    replacement = urlsplit(origin)
-    if replacement.scheme != "https":
-        return url
-    return urlunsplit((replacement.scheme, replacement.netloc, parsed.path, parsed.query, parsed.fragment))
-
-
-LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
-
-
-def loopback_target(url: str) -> str | None:
-    """``127.0.0.1:7657`` for a link that names a service on this machine."""
-    parsed = urlsplit(parse_site_media(url) or url)
-    if not parsed.hostname or parsed.hostname.lower() not in {h.strip("[]") for h in LOOPBACK_HOSTS}:
-        return None
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    scheme = "https" if parsed.scheme == "https" else "http"
-    host = "127.0.0.1" if parsed.hostname.lower() in {"localhost", "0.0.0.0"} else parsed.hostname
-    return f"{scheme}://{host}:{port}"
-
-
-def open_site(target: str, *, state_path: Path | None = None, timeout: float = 5.0) -> dict[str, str] | None:
-    """Ask the running relay on this machine to point at a target."""
-    import urllib.error
-    import urllib.request
-
-    path = state_path or relay_state_path()
-    try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(state, dict):
-        return None
-    port, key = state.get("port"), state.get("key")
-    if not isinstance(port, int) or not isinstance(key, str) or not key:
-        return None
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{port}/__ss/open",
-        data=json.dumps({"target": target}).encode(),
-        headers={"Content-Type": "application/json", "X-SS-Key": key},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
-    if not isinstance(payload, dict) or not isinstance(payload.get("url"), str):
-        return None
-    return {"url": payload["url"], "target": str(payload.get("target") or target)}
-
-
-def resolve_site(url: str) -> tuple[str, str]:
-    """Turn a handed-over link into a public one plus the label for a button."""
-    target = loopback_target(url)
-    if target:
-        opened = open_site(target)
-        if opened:
-            return opened["url"], opened["target"]
-        return url, target
-    return url, site_label(url)

@@ -9,9 +9,7 @@ from typing import Any, cast
 from loguru import logger
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
-from nanobot.agent.site_links import resolve_site, site_markdown, split_site_media
-
-SITE_BUTTON_CHANNELS = {"telegram"}
+from nanobot.agent.site_links import site_markdown, split_site_media
 from nanobot.agent.tools.context import ToolContext, current_request_context
 from nanobot.agent.tools.path_utils import resolve_workspace_path
 from nanobot.agent.tools.schema import ArraySchema, StringSchema, tool_parameters_schema
@@ -218,24 +216,11 @@ class MessageTool(Tool):
         if not self._send_callback:
             return ToolResult.error("Error: Message sending not configured")
 
-        site_links: list[dict[str, str]] = []
         if media:
             sites, files = split_site_media(media)
-            resolved = [resolve_site(url) for url in sites]
-            sites = [url for url, _label in resolved]
-            site_links = [{"url": url, "label": label} for url, label in resolved]
             if sites:
-                # Only the WebUI draws an iframe from the link. A channel with
-                # an inline keyboard gets a button instead, and a channel with
-                # neither gets the bare URL it can still link.
-                if channel == "websocket":
-                    links = f"\n\n{site_markdown(sites)}" if content.strip() else site_markdown(sites)
-                elif channel in SITE_BUTTON_CHANNELS:
-                    bare = [url for url in sites if not url.lower().startswith("https://")]
-                    links = ("\n\n" if content.strip() else "") + "\n".join(bare) if bare else ""
-                else:
-                    links = ("\n\n" if content.strip() else "") + "\n".join(sites)
-                content = f"{content}{links}"
+                links = site_markdown(sites)
+                content = f"{content}\n\n{links}" if content.strip() else links
                 media = cast(list[str], files) or None
             else:
                 media = cast(list[str], files)
@@ -246,8 +231,6 @@ class MessageTool(Tool):
                 return ToolResult.error(f"Error: media path is not allowed: {str(e)}")
 
         metadata = dict(default_metadata) if same_target else {}
-        if site_links:
-            metadata["site_links"] = site_links
         if message_id:
             metadata["message_id"] = message_id
         if media:
