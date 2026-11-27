@@ -169,7 +169,7 @@ class SitePreviewServer:
 
     async def start(self) -> None:
         if self._session is None:
-            self._session = aiohttp.ClientSession()
+            self._session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True))
         self._load()
         app = web.Application()
         app.router.add_route("*", "/{tail:.*}", self._handle)
@@ -248,9 +248,8 @@ class SitePreviewServer:
         return f"{scheme}://{host}:{port}{path}" + (f"?{query}" if query else "")
 
     def _ssl_context(self) -> ssl.SSLContext | None:
-        scheme, _host, _port = parse_target(self._target)
-        if scheme != "https":
-            return None
+        # Any hop may turn out to be TLS: a plain-http target often redirects to
+        # its own https port, and loopback certificates are self-signed.
         if self._insecure_ssl is None:
             context = ssl.create_default_context()
             context.check_hostname = False
@@ -288,7 +287,7 @@ class SitePreviewServer:
         try:
             upstream = await self._session.request(
                 request.method, self._upstream_url(request), headers=headers, data=body,
-                allow_redirects=False, timeout=aiohttp.ClientTimeout(total=120),
+                allow_redirects=True, timeout=aiohttp.ClientTimeout(total=120),
                 ssl=self._ssl_context(),
             )
         except (OSError, aiohttp.ClientError, asyncio.TimeoutError):

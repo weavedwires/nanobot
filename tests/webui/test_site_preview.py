@@ -300,3 +300,45 @@ async def test_a_bad_gate_token_never_reaches_the_target(preview, target):
             assert response.status == 403
     finally:
         await session.close()
+
+
+async def test_redirects_are_resolved_by_the_relay(tmp_path):
+    async def landing(request: web.Request) -> web.Response:
+        return web.Response(text="final page")
+
+    landing_app = web.Application()
+    landing_app.router.add_get("/home", landing)
+    landing_runner = web.AppRunner(landing_app, access_log=None)
+    await landing_runner.setup()
+    landing_site = web.TCPSite(landing_runner, "127.0.0.1", 0)
+    await landing_site.start()
+    landing_port = landing_site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+
+    async def start(request: web.Request) -> web.Response:
+        raise web.HTTPFound(f"http://127.0.0.1:{landing_port}/home")
+
+    start_app = web.Application()
+    start_app.router.add_get("/", start)
+    start_runner = web.AppRunner(start_app, access_log=None)
+    await start_runner.setup()
+    start_site = web.TCPSite(start_runner, "127.0.0.1", 0)
+    await start_site.start()
+    start_port = start_site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+
+    server = SitePreviewServer(SitePreviewSettings(port=0), tmp_path / "state.json")
+    await server.start()
+    try:
+        token = server.open(f"127.0.0.1:{start_port}").rsplit("t=", 1)[1]
+        session = aiohttp.ClientSession()
+        try:
+            session.cookie_jar.update_cookies({"sst": token})
+            async with session.get(f"{server.origin()}/", allow_redirects=False) as response:
+                assert response.status == 200
+                assert "Location" not in response.headers
+                assert await response.text() == "final page"
+        finally:
+            await session.close()
+    finally:
+        await server.stop()
+        await start_runner.cleanup()
+        await landing_runner.cleanup()
