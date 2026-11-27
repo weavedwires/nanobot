@@ -208,8 +208,16 @@ class SitePreviewServer:
         target = payload.get("target") if isinstance(payload, dict) else None
         if not isinstance(target, str) or not target.strip():
             return web.Response(status=400, text="target required")
+        requested = target.strip()
         try:
-            url = self.open(target.strip())
+            wanted = parse_target(requested)
+        except ValueError as exc:
+            return web.Response(status=400, text=str(exc))
+        current = parse_target(self._target) if self._target else None
+        if self._token and current == wanted:
+            return web.json_response({"url": self.url(), "target": self._target, "reused": True})
+        try:
+            url = self.open(requested)
         except ValueError as exc:
             return web.Response(status=400, text=str(exc))
         return web.json_response({"url": url, "target": self._target})
@@ -225,21 +233,30 @@ class SitePreviewServer:
     async def _handle(self, request: web.Request) -> web.StreamResponse:
         if request.path == OPEN_PATH:
             return await self._handle_open(request)
+        issue_cookie = False
         gate = request.query.get(GATE_PARAM, "")
         if gate:
             if not token_matches(gate, self._token):
                 return web.Response(status=403, text="forbidden")
-            return self._redirect_without(request, GATE_PARAM)
-        legacy = request.query.get("t", "")
-        if legacy and token_matches(legacy, self._token):
-            return self._redirect_without(request, "t")
-        if not self.authorized(request):
+            issue_cookie = True
+        else:
+            legacy = request.query.get("t", "")
+            if legacy and token_matches(legacy, self._token):
+                issue_cookie = True
+        if issue_cookie:
+            # Serve this request instead of redirecting: a webview that drops
+            # cookies on a 3xx answer would land on a bare path and be refused.
+            return await self._dispatch(request, issue_cookie=True)
+        return await self._dispatch(request)
+
+    async def _dispatch(self, request: web.Request, *, issue_cookie: bool = False) -> web.StreamResponse:
+        if not issue_cookie and not self.authorized(request):
             return web.Response(status=403, text="forbidden")
         if not self._target:
             return web.Response(status=503, text="no site")
         if request.headers.get("Upgrade", "").lower() == "websocket":
             return await self._proxy_websocket(request)
-        return await self._proxy_http(request)
+        return await self._proxy_http(request, issue_cookie=issue_cookie)
 
     def _upstream_url(self, request: web.Request) -> str:
         scheme, host, port = parse_target(self._target)
@@ -280,7 +297,7 @@ class SitePreviewServer:
         _scheme, host, port = parse_target(self._target)
         return f"{host}:{port}"
 
-    async def _proxy_http(self, request: web.Request) -> web.StreamResponse:
+    async def _proxy_http(self, request: web.Request, *, issue_cookie: bool = False) -> web.StreamResponse:
         assert self._session is not None
         headers = self._request_headers(request)
         body = await request.read() if request.can_read_body else None
@@ -305,6 +322,8 @@ class SitePreviewServer:
                     rewritten = self._rewrite_set_cookie(item)
                     if rewritten:
                         response.headers.add("Set-Cookie", rewritten)
+            if issue_cookie:
+                response.headers.add("Set-Cookie", self._cookie_header())
             if self.settings.frame_ancestors:
                 response.headers["Content-Security-Policy"] = (
                     "frame-ancestors " + " ".join(self.settings.frame_ancestors)

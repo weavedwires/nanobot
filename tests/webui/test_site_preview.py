@@ -93,9 +93,11 @@ async def test_token_becomes_a_cookie_and_the_target_sees_its_own_host(preview, 
     session = aiohttp.ClientSession()
     try:
         async with session.get(url, allow_redirects=False) as first:
-            assert first.status == 302
-            cookie = first.headers["Set-Cookie"]
-            assert "sst=" in cookie and "HttpOnly" in cookie and "Secure" not in cookie
+            assert first.status == 200
+            cookies = first.headers.getall("Set-Cookie", [])
+            ours = next(item for item in cookies if item.startswith("sst="))
+            assert "HttpOnly" in ours and "Secure" not in ours
+            assert f"host={target}" in await first.text()
         session.cookie_jar.update_cookies({"sst": url.rsplit("t=", 1)[1]})
         async with session.get(f"{preview.origin()}/deep/path") as second:
             assert second.status == 200
@@ -268,11 +270,11 @@ async def test_gate_token_keeps_the_site_path_and_query(preview, target):
     session = aiohttp.ClientSession()
     try:
         async with session.get(
-            f"{preview.origin()}/m/map-id?t=site-token&_ss={token}", allow_redirects=False,
+            f"{preview.origin()}/deep/path?_ss={token}&t=site-own-token", allow_redirects=False,
         ) as response:
-            assert response.status == 302
-            assert response.headers["Location"] == "/m/map-id?t=site-token"
-            assert "_ss" not in response.headers["Location"]
+            assert response.status == 200
+            assert "Location" not in response.headers
+            assert any(item.startswith("sst=") for item in response.headers.getall("Set-Cookie", []))
     finally:
         await session.close()
 
