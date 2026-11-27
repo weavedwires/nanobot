@@ -54,7 +54,12 @@ def capture_message_deliveries() -> Generator[set[tuple[str, str]], None, None]:
             description=(
                 "Optional list of existing file paths to attach. "
                 "Use artifact paths returned by generate_image here when delivering generated images. "
-                "An entry of the form site:<url> attaches a relayed site instead, and the chat embeds it."
+                "A site is delivered the same way, as site:<url>: repeat the address as you have it, "
+                "host:port for a service on this machine (quotes, backticks and a doubled scheme are accepted). "
+                "A service on this machine is proxied by the site relay onto its own origin and the chat shows it: "
+                "an iframe in the WebUI, a Mini App button in Telegram, which needs the relay's https origin. "
+                "A public http(s) address is handed over unchanged. One target is relayed at a time — a newer one "
+                "replaces the previous link, so open the target last and send straight after."
             ),
         ),
         buttons=ArraySchema(
@@ -140,9 +145,8 @@ class MessageTool(Tool):
             "Send separate messages requested by the user or task, optionally with attachments. "
             "For normal replies, including scheduled reminders and reports, answer directly; "
             "the final reply is delivered to the current chat automatically. "
-            "Use this tool to deliver generated images via media."
-            " A media entry of the form site:<url> hands a relayed site over the same way a file is handed over, "
-            "and the WebUI shows it as an embed. Quotes, backticks or a doubled scheme around it do not matter."
+            "Use this tool to deliver generated images via media, and the same list to hand a site over as "
+            "site:<url> — an iframe in the WebUI, a Mini App button in Telegram."
         )
 
     def _resolve_media(self, media: list[str]) -> list[str]:
