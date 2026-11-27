@@ -9,7 +9,7 @@ from typing import Any, cast
 from loguru import logger
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
-from nanobot.agent.site_links import site_markdown, site_metadata, split_site_media
+from nanobot.agent.site_links import resolve_site, site_markdown, split_site_media
 from nanobot.agent.tools.context import ToolContext, current_request_context
 from nanobot.agent.tools.path_utils import resolve_workspace_path
 from nanobot.agent.tools.schema import ArraySchema, StringSchema, tool_parameters_schema
@@ -219,7 +219,9 @@ class MessageTool(Tool):
         site_links: list[dict[str, str]] = []
         if media:
             sites, files = split_site_media(media)
-            site_links = site_metadata(sites)
+            resolved = [resolve_site(url) for url in sites]
+            sites = [url for url, _label in resolved]
+            site_links = [{"url": url, "label": label} for url, label in resolved]
             if sites:
                 links = site_markdown(sites)
                 content = f"{content}\n\n{links}" if content.strip() else links

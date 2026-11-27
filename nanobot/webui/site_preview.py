@@ -32,6 +32,7 @@ from aiohttp import web
 
 COOKIE_NAME = "sst"
 GATE_PARAM = "_ss"
+OPEN_PATH = "/__ss/open"
 DROP_REQUEST_HEADERS = {
     "host", "origin", "referer",
     "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port",
@@ -94,6 +95,7 @@ class SitePreviewServer:
         self._insecure_ssl: ssl.SSLContext | None = None
         self._target: str = ""
         self._token: str = ""
+        self._key: str = ""
         self._opened_at: float = 0.0
 
     @property
@@ -114,7 +116,14 @@ class SitePreviewServer:
 
     def _save(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"target": self._target, "token": self._token, "openedAt": self._opened_at}
+        payload = {
+            "target": self._target,
+            "token": self._token,
+            "openedAt": self._opened_at,
+            "key": self._key,
+            "port": self._port,
+            "origin": self.origin(),
+        }
         temporary = self.state_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload), encoding="utf-8")
         temporary.chmod(0o600)
@@ -133,9 +142,14 @@ class SitePreviewServer:
                 return
             self._target, self._token = target, token
             self._opened_at = float(payload.get("openedAt") or 0.0)
+            key = payload.get("key")
+            if isinstance(key, str) and key:
+                self._key = key
 
     def open(self, target: str) -> str:
         parse_target(target)
+        if not self._key:
+            self._key = secrets.token_urlsafe(24)
         self._target = target
         self._token = secrets.token_urlsafe(32)
         self._opened_at = time.time()
@@ -181,6 +195,25 @@ class SitePreviewServer:
             parts.append("Secure")
         return "; ".join(parts)
 
+    async def _handle_open(self, request: web.Request) -> web.StreamResponse:
+        """Open a target for a caller on this machine, so a bare loopback link works."""
+        if request.method != "POST":
+            return web.Response(status=405, text="method not allowed")
+        if not self._key or not token_matches(request.headers.get("X-SS-Key", ""), self._key):
+            return web.Response(status=403, text="forbidden")
+        try:
+            payload = await request.json()
+        except ValueError:
+            return web.Response(status=400, text="invalid json")
+        target = payload.get("target") if isinstance(payload, dict) else None
+        if not isinstance(target, str) or not target.strip():
+            return web.Response(status=400, text="target required")
+        try:
+            url = self.open(target.strip())
+        except ValueError as exc:
+            return web.Response(status=400, text=str(exc))
+        return web.json_response({"url": url, "target": self._target})
+
     def _redirect_without(self, request: web.Request, param: str) -> web.Response:
         remaining = [(key, value) for key, value in request.query.items() if key != param]
         query = "&".join(f"{key}={quote(value)}" for key, value in remaining)
@@ -190,6 +223,8 @@ class SitePreviewServer:
         return response
 
     async def _handle(self, request: web.Request) -> web.StreamResponse:
+        if request.path == OPEN_PATH:
+            return await self._handle_open(request)
         gate = request.query.get(GATE_PARAM, "")
         if gate:
             if not token_matches(gate, self._token):

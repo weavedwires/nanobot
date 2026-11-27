@@ -107,3 +107,60 @@ def test_label_falls_back_to_the_url_host(tmp_path, monkeypatch):
 
     monkeypatch.setenv("NANOBOT_SITE_STATE", str(tmp_path / "missing.json"))
     assert site_label(URL) == "s.d.agent.wwire.su"
+
+
+def test_a_loopback_link_names_its_own_target():
+    from nanobot.agent.site_links import loopback_target
+
+    assert loopback_target("site:http://localhost:7657") == "http://127.0.0.1:7657"
+    assert loopback_target("http://127.0.0.1:4317/m/x?t=1") == "http://127.0.0.1:4317"
+    assert loopback_target("https://localhost:8443/") == "https://127.0.0.1:8443"
+    assert loopback_target("http://[::1]:9000/") == "http://::1:9000"
+    assert loopback_target("https://s.d.agent.wwire.su/?t=1") is None
+    assert loopback_target("https://github.com/") is None
+
+
+async def test_the_relay_opens_a_target_for_a_local_caller(tmp_path):
+    import json
+
+    import aiohttp
+
+    from nanobot.webui.site_preview import SitePreviewServer, SitePreviewSettings
+
+    server = SitePreviewServer(SitePreviewSettings(port=0), tmp_path / "state.json")
+    await server.start()
+    try:
+        first = aiohttp.ClientSession()
+        try:
+            async with first.post(
+                f"{server.origin()}/__ss/open", json={"target": "127.0.0.1:7657"},
+            ) as response:
+                assert response.status == 403
+        finally:
+            await first.close()
+
+        server.open("127.0.0.1:1")
+        state = json.loads((tmp_path / "state.json").read_text())
+        assert state["key"] and state["port"] == server.port
+
+        session = aiohttp.ClientSession()
+        try:
+            async with session.post(
+                f"{server.origin()}/__ss/open",
+                json={"target": "127.0.0.1:7657"},
+                headers={"X-SS-Key": state["key"]},
+            ) as response:
+                assert response.status == 200
+                body = await response.json()
+                assert body["target"] == "127.0.0.1:7657"
+                assert "?t=" in body["url"]
+            async with session.post(
+                f"{server.origin()}/__ss/open",
+                json={"target": "nonsense"},
+                headers={"X-SS-Key": state["key"]},
+            ) as response:
+                assert response.status == 400
+        finally:
+            await session.close()
+    finally:
+        await server.stop()
