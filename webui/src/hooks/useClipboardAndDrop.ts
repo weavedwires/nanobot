@@ -1,13 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 
-import { acceptedAttachmentKind } from "@/hooks/useAttachedImages";
-
-/** Extract supported attachment ``File``s from a paste / drop event.
+/** Extract attachment ``File``s from a paste / drop event.
  *
  * Deliberate behaviour:
- *   - Only items whose ``kind === "file"`` and match the Composer whitelist
- *     are returned; HTML fragments are ignored (defending against remote URL
- *     fetch + XSS surfaces).
+ *   - Every ``kind === "file"`` item is returned whatever its type; HTML
+ *     fragments are ignored (defending against remote URL fetch + XSS surfaces).
  *   - Plain text pasted alongside attachments is *not* consumed by this helper,
  *     so the caller can still let the textarea receive it naturally.
  */
@@ -21,7 +18,7 @@ function extractImageFilesFromPaste(
   for (const item of Array.from(clipboard.items)) {
     if (item.kind !== "file") continue;
     const file = item.getAsFile();
-    if (file && acceptedAttachmentKind(file)) files.push(file);
+    if (file) files.push(file);
   }
   return files;
 }
@@ -34,7 +31,7 @@ function extractImageFilesFromDrop(
   if (!dt) return [];
   const files: File[] = [];
   for (const item of Array.from(dt.files)) {
-    if (acceptedAttachmentKind(item)) files.push(item);
+    files.push(item);
   }
   return files;
 }

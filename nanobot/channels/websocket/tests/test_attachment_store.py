@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from nanobot.channels.websocket.attachment_policy import AttachmentIngressLimits
+from nanobot.channels.websocket.attachment_policy import (
+    MAX_VIDEO_BYTES,
+    AttachmentIngressLimits,
+    upload_mime,
+)
 from nanobot.channels.websocket.attachment_store import AttachmentStore, AttachmentUploadError
 from nanobot.utils.media_decode import save_base64_data_url
 
@@ -54,6 +58,31 @@ async def test_document_and_video_layout_matches_legacy(tmp_path, mime, filename
     assert path.name[12:] == Path(legacy).name[12:]
 
 
+@pytest.mark.parametrize("value,expected", [
+    ("IMAGE/PNG; charset=binary", "image/png"),
+    ("video/x-matroska", "video/x-matroska"),
+    ("text/x-php", "text/x-php"),
+    ("", "application/octet-stream"),
+    ("garbage", "application/octet-stream"),
+])
+def test_upload_mime_never_rejects_a_type(value, expected):
+    assert upload_mime(value) == expected
+
+
+@pytest.mark.parametrize("mime,filename,suffix", [
+    ("application/x-7z-compressed", "archive.7z", ".7z"),
+    ("application/x-unknown-board", "board.kicad_pcb", ".kicad_pcb"),
+    ("application/octet-stream", "firmware.img", ".img"),
+    ("application/octet-stream", None, ".bin"),
+])
+async def test_any_file_type_keeps_the_uploader_extension(tmp_path, mime, filename, suffix):
+    store = AttachmentStore(tmp_path)
+    ref = await upload(store, mime=mime, filename=filename)
+    path = Path(store.resolve([ref], owner="owner")[0])
+    assert path.suffix == suffix
+    assert path.read_bytes() == b"attachment"
+
+
 async def test_ownership_invalid_and_duplicate_refs_are_atomic(tmp_path):
     store = AttachmentStore(tmp_path)
     ref = await upload(store)
@@ -80,8 +109,8 @@ async def test_reject_metadata_before_reading_body(tmp_path):
         pytest.fail("Rejected request body was read")
         yield b""
 
-    for owner, mime, size in [("", "image/png", 1), ("owner", "text/javascript", 1),
-                              ("owner", "image/png", 7 * 1024 * 1024),
+    for owner, mime, size in [("", "image/png", 1), ("owner", "image/png", 7 * 1024 * 1024),
+                              ("owner", "video/mp4", MAX_VIDEO_BYTES + 1),
                               ("owner", "image/png", 0)]:
         with pytest.raises(AttachmentUploadError):
             await store.upload(unread(), owner=owner, mime=mime, size=size)
@@ -256,8 +285,6 @@ async def test_filename_collision_preserves_another_uploads_crash_marker(tmp_pat
 
 
 async def test_video_upload_limit_explains_size_before_reading_body(tmp_path):
-    from nanobot.channels.websocket.attachment_policy import MAX_VIDEO_BYTES
-
     async def unread():
         pytest.fail("oversized upload body must not be consumed")
         yield b""

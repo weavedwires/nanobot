@@ -213,6 +213,37 @@ describe("ThreadComposer — attachments", () => {
     },
   );
 
+  it("attaches files of any type, not just the known document formats", async () => {
+    const archive = new File([new Uint8Array(16)], "backup.7z", { type: "application/x-7z-compressed" });
+    const board = new File([new Uint8Array(16)], "board.kicad_pcb", { type: "application/octet-stream" });
+    const onSend = vi.fn();
+
+    render(<ThreadComposer onSend={onSend} />);
+
+    const input = screen
+      .getByLabelText(/message input/i)
+      .closest("form")!
+      .querySelector('input[type="file"]') as HTMLInputElement;
+
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [archive, board] } });
+    });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "backup.7z" })).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "board.kicad_pcb" })).toBeInTheDocument();
+
+    const textarea = screen.getByLabelText(/message input/i);
+    fireEvent.change(textarea, { target: { value: "look at these" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    expect(encodeImage).not.toHaveBeenCalled();
+    const [, attachments] = onSend.mock.calls[0];
+    expect(attachments.map((item: { media: { name: string } }) => item.media.name))
+      .toEqual(["backup.7z", "board.kicad_pcb"]);
+    expect(attachments[0].media.data_url).toMatch(/^data:application\/x-7z-compressed;base64,/);
+    expect(attachments[0].preview.kind).toBe("file");
+  });
+
   it("rejects empty attachments before sending them to the gateway", async () => {
     const file = new File([], "empty.csv", { type: "application/vnd.ms-excel" });
     const onSend = vi.fn();

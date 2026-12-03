@@ -61,12 +61,17 @@ const VIDEO_MIME_BY_EXTENSION = new Map([
   [".mp4", "video/mp4"], [".webm", "video/webm"], [".mov", "video/quicktime"],
 ]);
 
-/** MIME whitelist — mirrors the server's and the ``<input accept>`` attr. */
+/** Raster formats the browser can decode and re-encode under the size budget. */
 const ACCEPTED_IMAGE_MIMES: ReadonlySet<string> = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
   "image/gif",
+]);
+
+const IMAGE_MIME_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
+  [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"],
+  [".webp", "image/webp"], [".gif", "image/gif"],
 ]);
 
 const DOCUMENT_MIME_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
@@ -89,16 +94,6 @@ const DOCUMENT_MIME_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
   [".cfg", "text/plain"],
 ]);
 
-const ACCEPTED_DOCUMENT_MIMES: ReadonlySet<string> = new Set(DOCUMENT_MIME_BY_EXTENSION.values());
-
-export const ACCEPT_ATTR = [
-  ...ACCEPTED_IMAGE_MIMES,
-  ...ACCEPTED_DOCUMENT_MIMES,
-  ...DOCUMENT_MIME_BY_EXTENSION.keys(),
-  ...VIDEO_MIME_BY_EXTENSION.values(),
-  ...VIDEO_MIME_BY_EXTENSION.keys(),
-].join(",");
-
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot < 0 ? "" : name.slice(dot).toLowerCase();
@@ -120,14 +115,14 @@ function positiveLimit(value: number | null | undefined, fallback: number): numb
     : fallback;
 }
 
-export function acceptedAttachmentKind(file: File): AttachmentKind | null {
-  if (VIDEO_MIME_BY_EXTENSION.has(extensionOf(file.name))
-    || [...VIDEO_MIME_BY_EXTENSION.values()].includes(file.type)) return "video";
-  if (DOCUMENT_MIME_BY_EXTENSION.has(extensionOf(file.name))) return "file";
-  if (ACCEPTED_IMAGE_MIMES.has(file.type)) return "image";
-  const mime = mimeForFile(file);
-  if (ACCEPTED_DOCUMENT_MIMES.has(mime)) return "file";
-  return null;
+export function acceptedAttachmentKind(file: File): AttachmentKind {
+  // Any file type is accepted. Only the video budget and the raster preview
+  // depend on the type; everything else travels untouched as a file.
+  const extension = extensionOf(file.name);
+  if (VIDEO_MIME_BY_EXTENSION.has(extension) || file.type.startsWith("video/")) return "video";
+  if (DOCUMENT_MIME_BY_EXTENSION.has(extension)) return "file";
+  if (ACCEPTED_IMAGE_MIMES.has(file.type) || IMAGE_MIME_BY_EXTENSION.has(extension)) return "image";
+  return "file";
 }
 
 function dataUrlMime(dataUrl: string): string {
@@ -286,10 +281,6 @@ export function useAttachedImages({
 
       for (const file of files) {
         const kind = acceptedAttachmentKind(file);
-        if (!kind) {
-          rejected.push({ file, reason: "unsupported_type" });
-          continue;
-        }
         if (file.size === 0) {
           rejected.push({ file, reason: "empty_file" });
           continue;
@@ -428,7 +419,6 @@ export function useAttachedImages({
       }
       if (!img.dataUrl) return [];
       const file = dataUrlToFile(img.dataUrl, img.name);
-      if (!acceptedAttachmentKind(file)) return [];
       const kind = img.kind ?? kindFromDataUrl(img.dataUrl);
       return [{
         id: uuid(), kind, file, status: "ready", dataUrl: img.dataUrl, encodedBytes: file.size,

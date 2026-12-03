@@ -7,12 +7,17 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import re
 import uuid
 from pathlib import Path
 
 from nanobot.utils.helpers import safe_filename
 
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024
+
+# An extension kept from the uploader's own filename: one leading dot, then
+# alphanumerics. Anything longer or stranger falls back to the media type alone.
+_SAFE_SUFFIX = re.compile(r"\.[A-Za-z0-9][A-Za-z0-9._-]{0,15}")
 
 _MIME_EXTENSION_OVERRIDES = {
     # Python's ``mimetypes`` maps browser-recorded audio/webm to ``.weba`` and
@@ -85,10 +90,27 @@ def save_base64_data_url(
     return str(dest)
 
 
+def media_extension(mime_type: str) -> str:
+    """Extension the local registry gives *mime_type*, empty when it knows none.
+
+    ``application/octet-stream`` is registered as ``.bin``, which says nothing
+    about the file, so it counts as unknown here.
+    """
+    ext = _MIME_EXTENSION_OVERRIDES.get(mime_type) or mimetypes.guess_extension(mime_type) or ""
+    return "" if ext == ".bin" else ext
+
+
 def media_destination(media_dir: Path, mime_type: str, *, filename: str | None = None) -> Path:
-    """Choose the shared media layout for binary and data-URL ingress."""
-    ext = _MIME_EXTENSION_OVERRIDES.get(mime_type) or mimetypes.guess_extension(mime_type) or ".bin"
+    """Choose the shared media layout for binary and data-URL ingress.
+
+    A media type the local registry cannot map keeps the uploader's own suffix,
+    so an uncommon format does not arrive as ``.bin``.
+    """
     base = safe_filename(filename or "")
+    ext = media_extension(mime_type)
+    if not ext:
+        suffix = Path(base).suffix.lower()
+        ext = suffix if _SAFE_SUFFIX.fullmatch(suffix) else ".bin"
     stem = Path(base).stem[:80] if base else ""
     # Leave room for the 12-character ID, separator, and extension.
     max_stem_bytes = 255 - 13 - len(ext.encode("utf-8"))

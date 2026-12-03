@@ -21,7 +21,9 @@ class LocalAttachment(TypedDict):
     kind: Literal["image", "video", "file"]
 
 
-# Match the upload ingress formats even on hosts with different MIME registries.
+# Types the upload ingress names explicitly, so a sparse or non-standard local
+# MIME registry cannot change what is sent. Any other suffix is left to the
+# registry, then to ``application/octet-stream``.
 _MIME_BY_SUFFIX = {
     ".md": "text/markdown", ".log": "text/plain", ".txt": "text/plain",
     ".ini": "text/plain", ".cfg": "text/plain", ".csv": "text/csv",

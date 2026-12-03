@@ -93,7 +93,6 @@ import {
 } from "@/components/thread/ModelPresetBadge";
 import type { ComposerUsageControl } from "@/components/thread/ComposerUsagePopover";
 import {
-  ACCEPT_ATTR,
   acceptedAttachmentKind,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_ATTACHMENT_BYTES,
@@ -2279,7 +2278,6 @@ export function ThreadComposer({
             <input
               ref={fileInputRef}
               type="file"
-              accept={ACCEPT_ATTR}
               multiple
               hidden
               onChange={onFilePick}

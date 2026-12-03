@@ -15,16 +15,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nanobot.channels.websocket.attachment_policy import (
-    DOCUMENT_MIME_ALLOWED,
     MAX_VIDEOS_PER_MESSAGE,
     UPLOAD_IDLE_TIMEOUT_SECONDS,
-    UPLOAD_MIME_ALLOWED,
     UPLOAD_TIMEOUT_SECONDS,
     AttachmentIngressLimits,
+    upload_mime,
     validate_upload_batch,
     validate_upload_size,
 )
-from nanobot.utils.media_decode import media_destination
+from nanobot.utils.media_decode import media_destination, media_extension
 
 
 class AttachmentUploadError(ValueError):
@@ -92,8 +91,7 @@ class AttachmentStore:
         self.prune()
         if not owner:
             raise AttachmentUploadError("Missing authenticated owner")
-        if mime not in UPLOAD_MIME_ALLOWED:
-            raise AttachmentUploadError("Unsupported attachment MIME")
+        mime = upload_mime(mime)
         try:
             validate_upload_size(mime, size, limits=self.limits)
         except ValueError as exc:
@@ -110,9 +108,12 @@ class AttachmentStore:
         marker_created = False
         try:
             self.media_dir.mkdir(parents=True, exist_ok=True)
+            # Images and videos are named after their media type; every other
+            # file keeps the uploader's name, and so does a media type the local
+            # registry cannot map.
+            named = not mime.startswith(("image/", "video/")) or not media_extension(mime)
             path = media_destination(
-                self.media_dir, mime,
-                filename=filename if mime in DOCUMENT_MIME_ALLOWED else None,
+                self.media_dir, mime, filename=filename if named else None,
             )
             self._journal.mkdir(parents=True, exist_ok=True)
             (self._journal / path.name).touch(exist_ok=False)

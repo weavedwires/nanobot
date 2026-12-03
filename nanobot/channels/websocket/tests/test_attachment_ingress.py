@@ -256,9 +256,8 @@ async def test_inline_payload_rejected_and_failed_validation_keeps_upload(gatewa
 
 
 @pytest.mark.parametrize("mime,body", [
-    ("image/svg+xml", b"<svg/>"), ("text/javascript", b"alert(1)"),
     ("image/png", b""), ("image/png", b"x" * (6 * 1024 * 1024 + 1)),
-], ids=["svg", "javascript", "empty", "oversized"])
+], ids=["empty", "oversized"])
 async def test_http_policy_rejection_does_not_leave_files(gateway, mime, body):
     channel, _, http_url, ws_url = gateway
     async with connect(ws_url) as ws, aiohttp.ClientSession() as http:
@@ -269,6 +268,36 @@ async def test_http_policy_rejection_does_not_leave_files(gateway, mime, body):
         ) as response:
             assert response.status == 400
         assert not [p for p in channel.gateway.uploads.store.media_dir.rglob("*") if p.is_file()]
+
+
+@pytest.mark.parametrize("mime,name,expected", [
+    ("image/svg+xml", "logo.svg", ".svg"),
+    ("text/javascript", "build.js", ".js"),
+    ("application/x-7z-compressed", "backup.7z", ".7z"),
+    ("application/octet-stream", "board.kicad_pcb", ".kicad_pcb"),
+    ("", "mystery", ".bin"),
+], ids=["svg", "javascript", "7z", "opaque-named", "no-mime"])
+async def test_any_file_type_is_accepted_and_keeps_its_extension(gateway, mime, name, expected):
+    channel, bus, http_url, ws_url = gateway
+    raw = b"arbitrary payload"
+    async with connect(ws_url) as ws, aiohttp.ClientSession() as http:
+        ready = await event(ws, "ready")
+        capability = ready["upload"]
+        headers = {"Authorization": f"Bearer {capability['token']}",
+                   "X-Attachment-Name": name}
+        if mime:
+            headers["Content-Type"] = mime
+        async with http.post(http_url + capability["path"], data=raw, headers=headers) as response:
+            assert response.status == 201, await response.text()
+            reference = (await response.json())["reference"]
+        frame = {"type": "message", "chat_id": ready["chat_id"], "content": "look",
+                 "webui": True, "turn_id": "any-type", "media": [{"reference": reference, "name": name}]}
+        await ws.send(json.dumps(frame))
+        await event(ws, "message_accepted")
+        path = Path((await asyncio.wait_for(bus.consume_inbound(), 2)).media[0])
+        assert path.read_bytes() == raw
+        assert path.parent == channel.gateway.uploads.store.media_dir
+        assert path.suffix == expected
 
 
 async def test_one_shot_handshake_token_is_not_an_upload_credential(gateway):
