@@ -4,19 +4,22 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class AttachmentIngressLimits:
+    """Upload bounds; zero means the bound is not applied."""
+
     max_count: int = 4
-    max_file_bytes: int = 6 * 1024 * 1024
-    max_total_bytes: int = 24 * 1024 * 1024
+    max_file_bytes: int = 0
+    max_total_bytes: int = 0
 
 
 MAX_VIDEOS_PER_MESSAGE = 1
-MAX_VIDEO_BYTES = 20 * 1024 * 1024
 
-# A 20 MiB upload takes about 168 seconds at 1 Mbps. Keep a finite total
-# budget with room for contention, but release stalled uploads promptly.
-UPLOAD_TIMEOUT_SECONDS = 300.0
-UPLOAD_IDLE_TIMEOUT_SECONDS = 30.0
-UPLOAD_REQUEST_TIMEOUT_SECONDS = 315.0
+# An upload carries whatever the user picked, so the deadline follows the
+# transfer rather than a size class: an hour is enough for a long recording on
+# a slow uplink, and a stalled upload still releases its slot after a minute of
+# silence.
+UPLOAD_TIMEOUT_SECONDS = 3600.0
+UPLOAD_IDLE_TIMEOUT_SECONDS = 60.0
+UPLOAD_REQUEST_TIMEOUT_SECONDS = 3660.0
 
 OPAQUE_MIME = "application/octet-stream"
 
@@ -49,8 +52,8 @@ def validate_attachment_batch(
 def validate_upload_size(mime: str, size: int, *, limits: AttachmentIngressLimits) -> None:
     if isinstance(size, bool) or size <= 0:
         raise ValueError("Empty files cannot be uploaded")
-    limit = MAX_VIDEO_BYTES if is_video_mime(mime) else limits.max_file_bytes
-    if size > limit:
+    limit = limits.max_file_bytes
+    if limit and size > limit:
         maximum = f"{limit / (1024 * 1024):g} MiB" if limit >= 1024 * 1024 else f"{limit:,} bytes"
         raise ValueError(f"Attachment exceeds the {maximum} upload limit ({size:,} bytes)")
 
@@ -63,5 +66,5 @@ def validate_upload_batch(
     for mime, size in items:
         validate_upload_size(mime, size, limits=limits)
     total = sum(size for mime, size in items if not is_video_mime(mime))
-    if total > limits.max_total_bytes:
+    if limits.max_total_bytes and total > limits.max_total_bytes:
         raise ValueError(f"Uploaded attachments exceed the total upload limit ({total:,} bytes; maximum {limits.max_total_bytes:,} bytes)")

@@ -93,12 +93,11 @@ import {
 } from "@/components/thread/ModelPresetBadge";
 import type { ComposerUsageControl } from "@/components/thread/ComposerUsagePopover";
 import {
-  acceptedAttachmentKind,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_ATTACHMENT_BYTES,
   MAX_TOTAL_ATTACHMENT_BYTES,
-  MAX_VIDEO_BYTES,
   MAX_VIDEOS_PER_MESSAGE,
+  limitOrInfinity,
   useAttachedImages,
   type AttachedImage,
   type AttachmentError,
@@ -647,7 +646,14 @@ export function ThreadComposer({
   }, []);
   const maxAttachments = ingressLimits?.attachments.max_count
     ?? MAX_ATTACHMENTS_PER_MESSAGE;
-  const maxFileBytes = ingressLimits?.attachments.max_file_bytes ?? MAX_ATTACHMENT_BYTES;
+  const maxFileBytes = limitOrInfinity(
+    ingressLimits?.attachments.max_file_bytes,
+    MAX_ATTACHMENT_BYTES,
+  );
+  const maxTotalBytes = limitOrInfinity(
+    ingressLimits?.attachments.max_total_bytes,
+    MAX_TOTAL_ATTACHMENT_BYTES,
+  );
   const maxTextBytes = ingressLimits?.message.max_text_bytes ?? 64 * 1024;
 
   const formatRejection = useCallback(
@@ -690,12 +696,12 @@ export function ThreadComposer({
     const videos = attachments.filter((item) => item.kind === "video").length;
     if (videos > MAX_VIDEOS_PER_MESSAGE) return formatRejection("too_many_videos");
     if (attachments.length - videos > maxAttachments) return formatRejection("too_many_attachments");
-    const oversized = attachments.find((item) => queuedUploadBytes(item) > (item.kind === "video" ? MAX_VIDEO_BYTES : maxFileBytes));
+    const oversized = attachments.find((item) => queuedUploadBytes(item) > maxFileBytes);
     if (oversized) {
-      return formatUploadTooLarge(queuedUploadBytes(oversized), oversized.kind === "video" ? MAX_VIDEO_BYTES : maxFileBytes);
+      return formatUploadTooLarge(queuedUploadBytes(oversized), maxFileBytes);
     }
     const total = attachments.reduce((sum, item) => sum + (item.kind === "video" ? 0 : queuedUploadBytes(item)), 0);
-    if (total > (ingressLimits?.attachments.max_total_bytes ?? MAX_TOTAL_ATTACHMENT_BYTES)) {
+    if (total > maxTotalBytes) {
       return formatRejection("total_too_large");
     }
     if ((prompt.sessionMentions?.length ?? 0) > SESSION_MENTIONS_LIMIT) {
@@ -844,7 +850,7 @@ export function ThreadComposer({
           return;
         }
         setInlineError(reason === "too_large"
-          ? formatUploadTooLarge(file.size, acceptedAttachmentKind(file) === "video" ? MAX_VIDEO_BYTES : maxFileBytes)
+          ? formatUploadTooLarge(file.size, maxFileBytes)
           : formatRejection(reason));
       } else {
         setInlineError(null);
@@ -2160,7 +2166,7 @@ export function ThreadComposer({
                   })
                 }
                 formatError={(reason) => reason === "too_large"
-                  ? formatUploadTooLarge(img.file.size, img.kind === "video" ? MAX_VIDEO_BYTES : maxFileBytes)
+                  ? formatUploadTooLarge(img.file.size, maxFileBytes)
                   : formatRejection(reason)}
                 onRemove={() => removeChip(img.id)}
                 onKeyDown={onChipKey(img.id)}

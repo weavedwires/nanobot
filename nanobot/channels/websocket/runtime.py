@@ -234,7 +234,7 @@ class WebSocketConfig(Base):
     streaming: bool = True
     # Keep the existing configurable guard (also used for non-attachment
     # frames and older clients). HTTP attachments are outside this limit.
-    max_message_bytes: int = Field(default=37_748_736, ge=1024, le=41_943_040)
+    max_message_bytes: int = Field(default=37_748_736, ge=1024, le=1_073_741_824)
     ping_interval_s: float = Field(default=20.0, ge=5.0, le=300.0)
     ping_timeout_s: float = Field(default=20.0, ge=5.0, le=300.0)
     ssl_certfile: str = ""

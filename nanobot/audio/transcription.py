@@ -32,7 +32,7 @@ TranscriptionProviderName = str
 NATIVE_PROVIDER: TranscriptionProviderName = "native"
 
 _DEFAULT_PROVIDER: TranscriptionProviderName = "groq"
-_MAX_AUDIO_BYTES_FALLBACK = 25 * 1024 * 1024
+_UNLIMITED_BYTES = 0
 _AUDIO_MIME_ALLOWED: frozenset[str] = frozenset({
     "audio/aac",
     "audio/flac",
@@ -160,8 +160,8 @@ def resolve_transcription_config(config: Config) -> EffectiveTranscriptionConfig
         language=getattr(top, "language", None) or getattr(channels, "transcription_language", None),
         api_key=_resolve_transcription_api_key(provider, provider_cfg),
         api_base=_resolve_transcription_api_base(spec, provider_cfg),
-        max_duration_sec=int(getattr(top, "max_duration_sec", 120)),
-        max_upload_mb=int(getattr(top, "max_upload_mb", 25)),
+        max_duration_sec=int(getattr(top, "max_duration_sec", 0)),
+        max_upload_mb=int(getattr(top, "max_upload_mb", 0)),
         native_for_audio_presets=bool(getattr(top, "native_for_audio_presets", True)),
     )
 
@@ -180,7 +180,8 @@ async def transcribe_audio_data_url(
     if not config.configured:
         raise TranscriptionIngressError("not_configured", provider=config.provider)
     if (
-        isinstance(duration_ms, (int, float))
+        config.max_duration_sec
+        and isinstance(duration_ms, (int, float))
         and duration_ms > (config.max_duration_sec * 1000 + 1000)
     ):
         raise TranscriptionIngressError("duration")
@@ -188,10 +189,7 @@ async def transcribe_audio_data_url(
         raise TranscriptionIngressError("mime")
 
     audio_path: str | None = None
-    max_bytes = max(
-        1,
-        config.max_upload_mb * 1024 * 1024 if config.max_upload_mb else _MAX_AUDIO_BYTES_FALLBACK,
-    )
+    max_bytes = config.max_upload_mb * 1024 * 1024 if config.max_upload_mb else 0
     try:
         audio_path = save_base64_data_url(
             data_url,

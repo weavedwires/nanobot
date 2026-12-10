@@ -83,7 +83,7 @@ def save_base64_data_url(
     if not raw:
         return None
     limit = DEFAULT_MAX_BYTES if max_bytes is None else max_bytes
-    if len(raw) > limit:
+    if limit and len(raw) > limit:
         raise FileSizeExceededError(f"File exceeds {limit // (1024 * 1024)}MB limit")
     dest = media_destination(media_dir, mime_type, filename=filename)
     dest.write_bytes(raw)

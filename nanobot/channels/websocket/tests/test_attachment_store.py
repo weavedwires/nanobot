@@ -5,12 +5,15 @@ from pathlib import Path
 import pytest
 
 from nanobot.channels.websocket.attachment_policy import (
-    MAX_VIDEO_BYTES,
     AttachmentIngressLimits,
+    validate_upload_batch,
+    validate_upload_size,
     upload_mime,
 )
 from nanobot.channels.websocket.attachment_store import AttachmentStore, AttachmentUploadError
 from nanobot.utils.media_decode import save_base64_data_url
+
+_VIDEO_SIZE = 20 * 1024 * 1024
 
 
 async def chunks(raw: bytes):
@@ -103,14 +106,15 @@ async def test_body_length_failure_cleans_file_and_capacity(tmp_path, size, raw)
 
 
 async def test_reject_metadata_before_reading_body(tmp_path):
-    store = AttachmentStore(tmp_path)
+    store = AttachmentStore(
+        tmp_path, limits=AttachmentIngressLimits(max_file_bytes=6 * 1024 * 1024)
+    )
 
     async def unread():
         pytest.fail("Rejected request body was read")
         yield b""
 
     for owner, mime, size in [("", "image/png", 1), ("owner", "image/png", 7 * 1024 * 1024),
-                              ("owner", "video/mp4", MAX_VIDEO_BYTES + 1),
                               ("owner", "image/png", 0)]:
         with pytest.raises(AttachmentUploadError):
             await store.upload(unread(), owner=owner, mime=mime, size=size)
@@ -284,15 +288,36 @@ async def test_filename_collision_preserves_another_uploads_crash_marker(tmp_pat
     store.clear()
 
 
-async def test_video_upload_limit_explains_size_before_reading_body(tmp_path):
+async def test_upload_limit_explains_size_before_reading_body(tmp_path):
     async def unread():
         pytest.fail("oversized upload body must not be consumed")
         yield b""
 
     with pytest.raises(AttachmentUploadError) as error:
-        await AttachmentStore(tmp_path).upload(
-            unread(), owner="owner", mime="video/mp4", size=MAX_VIDEO_BYTES + 1,
+        await AttachmentStore(
+            tmp_path, limits=AttachmentIngressLimits(max_file_bytes=_VIDEO_SIZE)
+        ).upload(
+            unread(), owner="owner", mime="video/mp4", size=_VIDEO_SIZE + 1,
         )
     assert "20 MiB" in str(error.value)
     assert "20,971,521" in str(error.value)
     assert not list(tmp_path.iterdir())
+
+
+def test_default_limits_accept_any_size() -> None:
+    limits = AttachmentIngressLimits()
+
+    validate_upload_size("video/mp4", 5 * 1024**3, limits=limits)
+    validate_upload_batch(
+        [("audio/ogg", 3 * 1024**3), ("application/octet-stream", 7 * 1024**3)],
+        limits=limits,
+    )
+
+
+def test_explicit_limits_still_apply() -> None:
+    limits = AttachmentIngressLimits(max_file_bytes=10, max_total_bytes=15)
+
+    with pytest.raises(ValueError, match="upload limit"):
+        validate_upload_size("audio/ogg", 11, limits=limits)
+    with pytest.raises(ValueError, match="total upload limit"):
+        validate_upload_batch([("audio/ogg", 10), ("audio/ogg", 10)], limits=limits)

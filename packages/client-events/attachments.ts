@@ -76,8 +76,8 @@ export class PastedPathRange {
 
 export interface UploadCapability { path: string; token: string }
 
-// Allow the gateway's five-minute body budget plus request/response overhead.
-const UPLOAD_REQUEST_TIMEOUT_MS = 315_000;
+// Allow the gateway's one-hour body budget plus request/response overhead.
+const UPLOAD_REQUEST_TIMEOUT_MS = 3_660_000;
 
 export function uploadCapability(value: unknown): UploadCapability | null {
   if (!value || typeof value !== "object") return null;

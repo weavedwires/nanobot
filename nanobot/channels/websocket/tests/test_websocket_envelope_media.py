@@ -60,7 +60,7 @@ def test_max_message_bytes_keeps_existing_transport_guard() -> None:
     assert default == 36 * 1024 * 1024
     assert WebSocketConfig(max_message_bytes=1048576).max_message_bytes == 1048576
     with pytest.raises(Exception):
-        WebSocketConfig(max_message_bytes=41_943_040 + 1)
+        WebSocketConfig(max_message_bytes=1_073_741_824 + 1)
 
 
 @pytest.mark.asyncio

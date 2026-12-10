@@ -515,8 +515,8 @@ def update_transcription_settings(config: Config, query: QueryParams) -> bool:
             parsed_duration = int(max_duration_sec)
         except ValueError:
             raise WebUISettingsError("max_duration_sec must be an integer") from None
-        if parsed_duration < 1 or parsed_duration > 600:
-            raise WebUISettingsError("max_duration_sec must be between 1 and 600")
+        if parsed_duration < 0:
+            raise WebUISettingsError("max_duration_sec must be 0 (unlimited) or a positive integer")
         if transcription.max_duration_sec != parsed_duration:
             transcription.max_duration_sec = parsed_duration
             changed = True
@@ -527,8 +527,8 @@ def update_transcription_settings(config: Config, query: QueryParams) -> bool:
             parsed_upload = int(max_upload_mb)
         except ValueError:
             raise WebUISettingsError("max_upload_mb must be an integer") from None
-        if parsed_upload < 1 or parsed_upload > 100:
-            raise WebUISettingsError("max_upload_mb must be between 1 and 100")
+        if parsed_upload < 0:
+            raise WebUISettingsError("max_upload_mb must be 0 (unlimited) or a positive integer")
         if transcription.max_upload_mb != parsed_upload:
             transcription.max_upload_mb = parsed_upload
             changed = True

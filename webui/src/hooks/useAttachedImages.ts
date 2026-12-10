@@ -109,7 +109,9 @@ function mimeForFile(file: File): string {
   return file.type;
 }
 
-function positiveLimit(value: number | null | undefined, fallback: number): number {
+export function limitOrInfinity(value: number | null | undefined, fallback: number): number {
+  // The server sends 0 for a bound it does not apply.
+  if (value === 0) return Number.POSITIVE_INFINITY;
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
     : fallback;
@@ -239,15 +241,15 @@ export function useAttachedImages({
   ingressLimits = null,
 }: UseAttachedImagesOptions = {}): UseAttachedImagesApi {
   const [images, setImages] = useState<AttachedAttachment[]>([]);
-  const maxAttachments = positiveLimit(
+  const maxAttachments = limitOrInfinity(
     ingressLimits?.attachments.max_count,
     MAX_ATTACHMENTS_PER_MESSAGE,
   );
-  const maxFileBytes = positiveLimit(
+  const maxFileBytes = limitOrInfinity(
     ingressLimits?.attachments.max_file_bytes,
     MAX_ATTACHMENT_BYTES,
   );
-  const maxTotalBytes = positiveLimit(
+  const maxTotalBytes = limitOrInfinity(
     ingressLimits?.attachments.max_total_bytes,
     MAX_TOTAL_ATTACHMENT_BYTES,
   );
@@ -285,7 +287,7 @@ export function useAttachedImages({
           rejected.push({ file, reason: "empty_file" });
           continue;
         }
-        if (!restoringDraft && kind !== "image" && file.size > (kind === "video" ? MAX_VIDEO_BYTES : maxFileBytes)) {
+        if (!restoringDraft && kind !== "image" && file.size > maxFileBytes) {
           rejected.push({ file, reason: "too_large" });
           continue;
         }
@@ -319,7 +321,7 @@ export function useAttachedImages({
           queueMicrotask(() => {
             const work = entry.kind === "image"
               ? encodeImage(entry.file)
-              : encodeFile(entry.file, entry.kind === "video" ? MAX_VIDEO_BYTES : maxFileBytes);
+              : encodeFile(entry.file, maxFileBytes);
             work.then(
               (result) => {
                 if (result.ok) {

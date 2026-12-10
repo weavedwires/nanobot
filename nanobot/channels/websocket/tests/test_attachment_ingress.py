@@ -8,6 +8,7 @@ import pytest
 from websockets.asyncio.client import connect
 
 from nanobot.bus.queue import MessageBus
+from nanobot.channels.websocket.attachment_policy import AttachmentIngressLimits
 from nanobot.channels.websocket.runtime import WebSocketChannel, WebSocketConfig
 from nanobot.config.loader import load_config
 from nanobot.runtime_admission import RuntimeBusyError
@@ -257,9 +258,13 @@ async def test_inline_payload_rejected_and_failed_validation_keeps_upload(gatewa
 
 @pytest.mark.parametrize("mime,body", [
     ("image/png", b""), ("image/png", b"x" * (6 * 1024 * 1024 + 1)),
-], ids=["empty", "oversized"])
+], ids=["empty", "over-limit"])
 async def test_http_policy_rejection_does_not_leave_files(gateway, mime, body):
     channel, _, http_url, ws_url = gateway
+    # Uploads carry no size limit by default; the cap here is set on purpose.
+    channel.gateway.uploads.store.limits = AttachmentIngressLimits(
+        max_file_bytes=6 * 1024 * 1024
+    )
     async with connect(ws_url) as ws, aiohttp.ClientSession() as http:
         capability = (await event(ws, "ready"))["upload"]
         async with http.post(http_url + capability["path"], data=body,
