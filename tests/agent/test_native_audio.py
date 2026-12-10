@@ -43,14 +43,31 @@ def _loop(tmp_path: Path):
     return loop
 
 
-def _settings(*, native: bool, enabled: bool = True, configured: bool = True):
-    return SimpleNamespace(enabled=enabled, configured=configured, is_native=native)
+def _settings(
+    *,
+    native: bool,
+    enabled: bool = True,
+    configured: bool = True,
+    native_for_audio_presets: bool = True,
+):
+    return SimpleNamespace(
+        enabled=enabled,
+        configured=configured,
+        is_native=native,
+        native_for_audio_presets=native_for_audio_presets,
+    )
 
 
 @contextmanager
-def _transcription(loop, *, native: bool, enabled: bool = True) -> Iterator[None]:
+def _transcription(
+    loop, *, native: bool, enabled: bool = True, native_for_audio_presets: bool = True,
+) -> Iterator[None]:
     with patch.object(
-        type(loop), "_transcription_settings", return_value=_settings(native=native, enabled=enabled)
+        type(loop),
+        "_transcription_settings",
+        return_value=_settings(
+            native=native, enabled=enabled, native_for_audio_presets=native_for_audio_presets
+        ),
     ):
         yield
 
@@ -174,6 +191,82 @@ async def test_transcription_provider_converts_voice_to_text(tmp_path: Path) -> 
     assert audios is None
     assert images is None
     assert "[Attachment" not in content
+
+
+@pytest.mark.asyncio
+async def test_stt_provider_steps_aside_for_a_preset_that_hears(tmp_path: Path) -> None:
+    audio = _voice(tmp_path)
+    loop = _loop(tmp_path)
+    presets = {"hearing": SimpleNamespace(supports_audio=True)}
+
+    with (
+        _transcription(loop, native=False),
+        patch(
+            "nanobot.agent.loop.preset_helpers.configured_model_presets",
+            return_value=presets,
+        ),
+        patch(
+            "nanobot.agent.loop.transcribe_audio_file",
+            AsyncMock(return_value="лишняя расшифровка"),
+        ) as transcribe,
+    ):
+        content, _, audios = await loop._prepare_turn_media(
+            f"[voice: {audio}]", [str(audio)], preset="hearing"
+        )
+
+    assert audios == [str(audio)]
+    assert content == "[voice]"
+    transcribe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stt_provider_transcribes_for_a_deaf_preset(tmp_path: Path) -> None:
+    audio = _voice(tmp_path)
+    loop = _loop(tmp_path)
+    presets = {"deaf": SimpleNamespace(supports_audio=False)}
+
+    with (
+        _transcription(loop, native=False),
+        patch(
+            "nanobot.agent.loop.preset_helpers.configured_model_presets",
+            return_value=presets,
+        ),
+        patch(
+            "nanobot.agent.loop.transcribe_audio_file",
+            AsyncMock(return_value=" проверяй "),
+        ),
+    ):
+        content, _, audios = await loop._prepare_turn_media(
+            f"[voice: {audio}]", [str(audio)], preset="deaf"
+        )
+
+    assert audios is None
+    assert content == "[voice: проверяй]"
+
+
+@pytest.mark.asyncio
+async def test_hybrid_can_be_switched_off(tmp_path: Path) -> None:
+    audio = _voice(tmp_path)
+    loop = _loop(tmp_path)
+    presets = {"hearing": SimpleNamespace(supports_audio=True)}
+
+    with (
+        _transcription(loop, native=False, native_for_audio_presets=False),
+        patch(
+            "nanobot.agent.loop.preset_helpers.configured_model_presets",
+            return_value=presets,
+        ),
+        patch(
+            "nanobot.agent.loop.transcribe_audio_file",
+            AsyncMock(return_value=" проверяй "),
+        ),
+    ):
+        content, _, audios = await loop._prepare_turn_media(
+            f"[voice: {audio}]", [str(audio)], preset="hearing"
+        )
+
+    assert audios is None
+    assert content == "[voice: проверяй]"
 
 
 @pytest.mark.asyncio

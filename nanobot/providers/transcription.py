@@ -19,6 +19,8 @@ from typing import Any, cast
 import httpx
 from loguru import logger
 
+from nanobot.audio.duration import audio_duration_upper_bound_sec
+
 _CHAT_COMPLETIONS_PATH = "chat/completions"
 _TRANSCRIPTIONS_PATH = "audio/transcriptions"
 _STEPFUN_ASR_PATH = "audio/asr/sse"
@@ -93,6 +95,19 @@ def _audio_format(path: Path) -> str:
     return _FORMAT_ALIASES.get(ext, ext)
 
 
+def _transcription_timeout_s(path: Path) -> float:
+    """Read timeout for uploading and recognizing *path*."""
+    duration = audio_duration_upper_bound_sec(path)
+    if not duration:
+        return _TIMEOUT_FLOOR_S
+    return max(_TIMEOUT_FLOOR_S, duration * _TIMEOUT_PER_AUDIO_SECOND)
+
+
+def _retry_budget(timeout_s: float) -> int:
+    """Retries for one upload: a multi-minute request is not worth repeating."""
+    return 1 if timeout_s > _LONG_UPLOAD_TIMEOUT_S else _MAX_RETRIES
+
+
 # Up to 3 retries (4 attempts total) with exponential backoff on transient
 # failures. Whisper endpoints occasionally return 502/503 under load, and
 # mobile-network transcription callers hit sporadic connect/read errors.
@@ -100,6 +115,14 @@ def _audio_format(path: Path) -> str:
 _MAX_RETRIES = 3
 _BACKOFF_S = (1.0, 2.0, 4.0)
 _RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
+
+# One upload carries the whole recording, so the read timeout follows its
+# length: half the recording, never less than thirty seconds. A two-minute
+# note keeps the sixty seconds it always had, and a ninety-minute note gets
+# the forty-five minutes it needs instead of failing at sixty seconds.
+_TIMEOUT_FLOOR_S = 30.0
+_TIMEOUT_PER_AUDIO_SECOND = 0.5
+_LONG_UPLOAD_TIMEOUT_S = 120.0
 _RETRYABLE_EXCEPTIONS = (
     httpx.TimeoutException,
     httpx.ConnectError,
@@ -113,25 +136,26 @@ async def _request_json_with_retry(
     request: Callable[[], Awaitable[httpx.Response]],
     *,
     provider_label: str,
+    max_retries: int = _MAX_RETRIES,
 ) -> dict[str, Any] | None:
-    for attempt in range(_MAX_RETRIES + 1):
+    for attempt in range(max_retries + 1):
         try:
             response = await request()
         except _RETRYABLE_EXCEPTIONS as e:
-            if attempt < _MAX_RETRIES:
+            if attempt < max_retries:
                 logger.warning(
                     "{} transcription transient error (attempt {}/{}): {}",
                     provider_label,
                     attempt + 1,
-                    _MAX_RETRIES + 1,
+                    max_retries + 1,
                     e,
                 )
-                await asyncio.sleep(_BACKOFF_S[attempt])
+                await asyncio.sleep(_BACKOFF_S[min(attempt, len(_BACKOFF_S) - 1)])
                 continue
             logger.exception(
                 "{} transcription error after {} attempts: {}",
                 provider_label,
-                _MAX_RETRIES + 1,
+                max_retries + 1,
                 e,
             )
             return None
@@ -139,15 +163,15 @@ async def _request_json_with_retry(
             logger.exception("{} transcription error: {}", provider_label, e)
             return None
 
-        if response.status_code in _RETRYABLE_STATUS and attempt < _MAX_RETRIES:
+        if response.status_code in _RETRYABLE_STATUS and attempt < max_retries:
             logger.warning(
                 "{} transcription transient HTTP {} (attempt {}/{})",
                 provider_label,
                 response.status_code,
                 attempt + 1,
-                _MAX_RETRIES + 1,
+                max_retries + 1,
             )
-            await asyncio.sleep(_BACKOFF_S[attempt])
+            await asyncio.sleep(_BACKOFF_S[min(attempt, len(_BACKOFF_S) - 1)])
             continue
 
         try:
@@ -204,6 +228,10 @@ async def _post_transcription_with_retry(
     When ``language`` is provided, it is forwarded as the ``language``
     multipart field on every attempt (the dict is rebuilt per attempt so the
     same field is present on retries).
+
+    The read timeout follows the recording length (see
+    ``_transcription_timeout_s``), and a request that already runs for minutes
+    is not repeated: it gets a single retry instead of three.
     """
     try:
         data = path.read_bytes()
@@ -211,6 +239,7 @@ async def _post_transcription_with_retry(
         logger.exception("{} transcription error: cannot read audio file: {}", provider_label, e)
         return ""
     headers = {"Authorization": f"Bearer {api_key}"}
+    timeout_s = _transcription_timeout_s(path)
 
     def build_request() -> dict[str, Any]:
         files = {
@@ -219,9 +248,14 @@ async def _post_transcription_with_retry(
         }
         if language:
             files["language"] = (None, language)
-        return {"url": url, "headers": headers, "files": files, "timeout": 60.0}
+        return {"url": url, "headers": headers, "files": files, "timeout": timeout_s}
 
-    return await _post_with_retry(build_request, provider_label, _text_from_transcription_payload)
+    return await _post_with_retry(
+        build_request,
+        provider_label,
+        _text_from_transcription_payload,
+        max_retries=_retry_budget(timeout_s),
+    )
 
 
 async def _post_json_transcription_with_retry(
@@ -242,6 +276,7 @@ async def _post_json_transcription_with_retry(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
+    timeout_s = _transcription_timeout_s(path)
 
     def build_request() -> dict[str, Any]:
         body: dict[str, object] = {
@@ -253,9 +288,14 @@ async def _post_json_transcription_with_retry(
         }
         if language:
             body["language"] = language
-        return {"url": url, "headers": headers, "json": body, "timeout": 60.0}
+        return {"url": url, "headers": headers, "json": body, "timeout": timeout_s}
 
-    return await _post_with_retry(build_request, provider_label, _text_from_transcription_payload)
+    return await _post_with_retry(
+        build_request,
+        provider_label,
+        _text_from_transcription_payload,
+        max_retries=_retry_budget(timeout_s),
+    )
 
 
 async def _post_xiaomi_mimo_asr_with_retry(
@@ -298,11 +338,17 @@ async def _post_xiaomi_mimo_asr_with_retry(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
+    timeout_s = _transcription_timeout_s(path)
 
     def build_request() -> dict[str, Any]:
-        return {"url": url, "headers": headers, "json": body, "timeout": 60.0}
+        return {"url": url, "headers": headers, "json": body, "timeout": timeout_s}
 
-    return await _post_with_retry(build_request, provider_label, _text_from_chat_payload)
+    return await _post_with_retry(
+        build_request,
+        provider_label,
+        _text_from_chat_payload,
+        max_retries=_retry_budget(timeout_s),
+    )
 
 
 async def _post_stepfun_asr_with_retry(
@@ -417,11 +463,14 @@ async def _post_with_retry(
     build_request: Callable[[], dict[str, Any]],
     provider_label: str,
     extract_text: Callable[[dict[str, Any]], str],
+    *,
+    max_retries: int = _MAX_RETRIES,
 ) -> str:
     async with httpx.AsyncClient() as client:
         payload = await _request_json_with_retry(
             lambda: client.post(**build_request()),
             provider_label=provider_label,
+            max_retries=max_retries,
         )
         return extract_text(payload) if payload is not None else ""
 

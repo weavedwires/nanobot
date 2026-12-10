@@ -760,15 +760,56 @@ class AgentLoop:
             logger.exception("Could not resolve the transcription provider")
             return None
 
-    def _native_audio_enabled(self) -> bool:
-        """Whether voice files travel to the model as native audio blocks."""
+    def _native_audio_enabled(self, preset: str | None = None) -> bool:
+        """Whether voice files travel to the model as native audio blocks.
+
+        ``native`` always passes audio through. A speech-to-text provider steps
+        aside only for a preset that declares audio support, so a model that can
+        hear a voice note hears it instead of reading a transcript.
+        """
         transcription = self._transcription_settings()
-        return bool(transcription and transcription.enabled and transcription.is_native)
+        if not (transcription and transcription.enabled):
+            return False
+        if transcription.is_native:
+            return True
+        return bool(
+            transcription.native_for_audio_presets
+            and self._preset_audio_support(preset)
+        )
+
+    @staticmethod
+    def _preset_audio_support(preset: str | None) -> bool:
+        """Whether *preset* declares that it accepts audio input."""
+        if not preset:
+            return False
+        try:
+            presets = preset_helpers.configured_model_presets(load_config())
+        except Exception:
+            logger.exception("Could not read model presets")
+            return False
+        declared = presets.get(preset)
+        return bool(declared and declared.supports_audio)
+
+    def _turn_preset(self, ctx: TurnContext) -> str | None:
+        """Preset this turn will run on, readable before the runtime is admitted."""
+        runtime = ctx.runtime
+        if runtime is not None and runtime.model_preset:
+            return runtime.model_preset
+        session = ctx.session
+        if session is None:
+            return self.model_preset
+        try:
+            return SessionModelPreset.from_metadata(session.metadata).base_preset or self.model_preset
+        except Exception:
+            logger.exception("Could not read the session model preset")
+            return self.model_preset
 
     async def _prepare_turn_media(
         self,
         content: str,
         media: list[str] | None,
+        *,
+        preset: str | None = None,
     ) -> tuple[str, list[str] | None, list[str] | None]:
         """Decide where a voice note goes before the model sees the turn.
 
@@ -780,7 +821,7 @@ class AgentLoop:
             return content, None, None
 
         transcription = self._transcription_settings()
-        native_audio = bool(transcription and transcription.enabled and transcription.is_native)
+        native_audio = self._native_audio_enabled(preset)
         # Detect audio regardless of the mode: a voice note must never stay an
         # attachment while a transcription handler is enabled.
         content, image_paths, audio_paths = split_media_attachments(
@@ -809,19 +850,13 @@ class AgentLoop:
     @staticmethod
     def _declared_audio_support(runtime: LLMRuntime) -> bool:
         """Whether the user declared that the current preset accepts audio."""
-        try:
-            presets = preset_helpers.configured_model_presets(load_config())
-        except Exception:
-            logger.exception("Could not read model presets")
-            return False
-        preset = presets.get(runtime.model_preset or "")
-        return bool(preset and preset.supports_audio)
+        return AgentLoop._preset_audio_support(runtime.model_preset)
 
     def _voice_requires_unsupported_model(self, ctx: TurnContext, runtime: LLMRuntime) -> bool:
         """Whether this turn carries native audio for a model declared deaf."""
         if ctx.kind is not TurnKind.USER or not ctx.msg.media:
             return False
-        if not self._native_audio_enabled() or self._declared_audio_support(runtime):
+        if not self._native_audio_enabled(runtime.model_preset) or self._declared_audio_support(runtime):
             return False
         return any(is_native_audio_file(path) for path in ctx.msg.media)
 
@@ -881,7 +916,9 @@ class AgentLoop:
         audio_paths: list[str] | None = None
         if media:
             _, images, audios = split_media_attachments(
-                ctx.msg.content, media, native_audio=self._native_audio_enabled()
+                ctx.msg.content,
+                media,
+                native_audio=self._native_audio_enabled(self._turn_preset(ctx)),
             )
             image_paths = images or None
             audio_paths = audios or None
@@ -1206,6 +1243,7 @@ class AgentLoop:
         content, image_paths, audio_paths = await self._prepare_turn_media(
             message.content,
             message.media if message.media else None,
+            preset=runtime.model_preset,
         )
         user_content = self.context.build_user_content(
             content,
@@ -2172,7 +2210,7 @@ class AgentLoop:
 
         if ctx.kind is TurnKind.USER and msg.media:
             new_content, image_paths, audio_paths = await self._prepare_turn_media(
-                msg.content, msg.media
+                msg.content, msg.media, preset=self._turn_preset(ctx)
             )
             ctx.msg = dataclasses.replace(
                 msg,
@@ -2355,6 +2393,7 @@ class AgentLoop:
             resume_content, resume_images, resume_audio = await self._prepare_turn_media(
                 ctx.msg.content,
                 ctx.msg.media if ctx.kind is TurnKind.USER and ctx.msg.media else None,
+                preset=runtime.model_preset,
             )
             current_provider_message = self.context.build_current_message(
                 resume_content,

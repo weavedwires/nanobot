@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
+import struct
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 
+from nanobot.audio.duration import audio_duration_sec, audio_duration_upper_bound_sec
 from nanobot.audio.transcription import (
     EffectiveTranscriptionConfig,
     resolve_transcription_config,
@@ -30,6 +32,8 @@ from nanobot.providers.transcription import (
     _audio_format,
     _resolve_chat_completions_url,
     _resolve_transcription_url,
+    _retry_budget,
+    _transcription_timeout_s,
 )
 
 
@@ -245,6 +249,43 @@ def test_resolver_accepts_legacy_xiaomi_transcription_alias() -> None:
     assert resolved.model == "mimo-v2.5-asr"
     assert resolved.language == "zh"
     assert resolved.api_key == "mimo-test"
+
+
+def test_resolver_supports_routerai_credentials_from_its_custom_provider() -> None:
+    config = Config.model_validate({
+        "transcription": {"provider": "routerai"},
+        "providers": {"custom-routerai-ru": {"apiKey": "rai-test"}},
+    })
+
+    resolved = resolve_transcription_config(config)
+
+    assert resolved.provider == "routerai"
+    assert resolved.model == "x-ai/grok-stt-2.0"
+    assert resolved.api_key == "rai-test"
+    assert resolved.api_base == "https://routerai.ru/api/v1"
+    assert resolved.configured is True
+    assert resolved.native_for_audio_presets is True
+
+
+def test_routerai_api_base_can_be_overridden_and_the_hybrid_switched_off() -> None:
+    config = Config.model_validate({
+        "transcription": {
+            "provider": "routerai",
+            "model": "x-ai/grok-stt-2.0",
+            "nativeForAudioPresets": False,
+        },
+        "providers": {
+            "custom-routerai-ru": {
+                "apiKey": "rai-test",
+                "apiBase": "https://router.example/api/v1",
+            },
+        },
+    })
+
+    resolved = resolve_transcription_config(config)
+
+    assert resolved.api_base == "https://router.example/api/v1"
+    assert resolved.native_for_audio_presets is False
 
 
 def test_transcription_registry_lists_providers_and_aliases() -> None:
@@ -576,7 +617,7 @@ async def test_json_retry_shares_budget_and_rebuilds_cached_audio(audio_file: Pa
     assert bodies == [expected] * 4
     for call in post.await_args_list:
         assert call.kwargs["headers"]["Authorization"] == "Bearer sk-test"
-        assert call.kwargs["timeout"] == 60.0
+        assert call.kwargs["timeout"] == 30.0
 
 
 @pytest.mark.asyncio
@@ -997,3 +1038,97 @@ def test_groq_provider_normalizes_chat_style_api_base() -> None:
     """Regression for #3637: apiBase set to the v1 base resolves to the audio endpoint."""
     provider = GroqTranscriptionProvider(api_key="gsk-test", api_base="https://api.groq.com/openai/v1")
     assert provider.api_url == "https://api.groq.com/openai/v1/audio/transcriptions"
+def _ogg_page(granule: int, body: bytes) -> bytes:
+    segments = bytes([len(body)]) if body else b""
+    return (
+        b"OggS"
+        + bytes([0, 0])
+        + struct.pack("<q", granule)
+        + struct.pack("<I", 1)
+        + struct.pack("<I", 0)
+        + b"\x00\x00\x00\x00"
+        + bytes([len(segments)])
+        + segments
+        + body
+    )
+
+
+def _ogg_opus(duration_s: float) -> bytes:
+    return _ogg_page(0, b"OpusHead" + bytes(11)) + _ogg_page(
+        int(duration_s * 48000), b"\x00" * 8
+    )
+
+
+def _wav(byte_rate: int, data_len: int) -> bytes:
+    fmt = b"fmt " + struct.pack("<I", 16) + struct.pack("<HHIIHH", 1, 1, 16000, byte_rate, 2, 16)
+    data = b"data" + struct.pack("<I", data_len) + bytes(data_len)
+    body = b"WAVE" + fmt + data
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def _m4a(duration_s: float, timescale: int = 1000) -> bytes:
+    mvhd_body = (
+        bytes([0, 0, 0, 0])
+        + struct.pack(">II", 0, 0)
+        + struct.pack(">I", timescale)
+        + struct.pack(">I", int(duration_s * timescale))
+        + bytes(80)
+    )
+    return b"moov" + b"mvhd" + mvhd_body
+
+
+def test_audio_duration_reads_ogg_wav_and_m4a(tmp_path: Path) -> None:
+    ogg = tmp_path / "voice.ogg"
+    ogg.write_bytes(_ogg_opus(5400))
+    wav = tmp_path / "voice.wav"
+    wav.write_bytes(_wav(byte_rate=32, data_len=64))
+    m4a = tmp_path / "voice.m4a"
+    m4a.write_bytes(_m4a(5400))
+
+    assert audio_duration_sec(ogg) == pytest.approx(5400, abs=0.01)
+    assert audio_duration_sec(wav) == pytest.approx(2, abs=0.01)
+    assert audio_duration_sec(m4a) == pytest.approx(5400, abs=0.01)
+
+
+def test_unknown_container_falls_back_to_a_size_upper_bound(tmp_path: Path) -> None:
+    blob = tmp_path / "voice.webm"
+    blob.write_bytes(b"\x1aE\xdf\xa3" + bytes(1_000_000))
+
+    assert audio_duration_sec(blob) is None
+    assert audio_duration_upper_bound_sec(blob) == pytest.approx(500, abs=1)
+
+
+def test_upload_timeout_follows_the_recording_length(tmp_path: Path) -> None:
+    short = tmp_path / "short.ogg"
+    short.write_bytes(_ogg_opus(30))
+    long = tmp_path / "long.ogg"
+    long.write_bytes(_ogg_opus(5400))
+    endless = tmp_path / "endless.ogg"
+    endless.write_bytes(_ogg_opus(24 * 3600))
+
+    assert _transcription_timeout_s(short) == pytest.approx(30.0)
+    assert _transcription_timeout_s(long) == pytest.approx(2700.0)
+    assert _transcription_timeout_s(endless) == pytest.approx(43200.0)
+
+
+def test_long_uploads_get_a_single_retry(tmp_path: Path) -> None:
+    assert _retry_budget(60.0) == 3
+    assert _retry_budget(120.0) == 3
+    assert _retry_budget(705.0) == 1
+
+
+@pytest.mark.asyncio
+async def test_long_upload_uses_its_own_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    voice = tmp_path / "long.ogg"
+    voice.write_bytes(_ogg_opus(5400))
+    post = AsyncMock(return_value=_response(200, {"text": "доклад"}))
+
+    with patch("httpx.AsyncClient.post", post), patch("asyncio.sleep", AsyncMock()):
+        result = await OpenAITranscriptionProvider(api_key="sk-test").transcribe(voice)
+
+    assert result == "доклад"
+    assert post.await_args.kwargs["timeout"] == pytest.approx(2700.0)
+
+

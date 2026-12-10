@@ -17,6 +17,7 @@ from typing import Any
 from loguru import logger
 
 from nanobot.audio.transcription_registry import (
+    TranscriptionProviderSpec,
     get_transcription_provider,
     resolve_transcription_provider,
 )
@@ -56,6 +57,9 @@ class EffectiveTranscriptionConfig:
     api_base: str
     max_duration_sec: int
     max_upload_mb: int
+    # A speech-to-text provider normally transcribes every voice note; when set,
+    # a preset that declares audio support keeps receiving the audio instead.
+    native_for_audio_presets: bool = True
 
     @property
     def configured(self) -> bool:
@@ -81,8 +85,13 @@ def _as_provider(value: Any) -> TranscriptionProviderName | None:
     return spec.name if spec else None
 
 
-def _provider_config(config: Config, provider: str) -> ProviderConfig | None:
-    value = getattr(config.providers, provider, None)
+def _provider_config(
+    config: Config,
+    spec: TranscriptionProviderSpec | None,
+) -> ProviderConfig | None:
+    if spec is None:
+        return None
+    value = getattr(config.providers, spec.settings_name or spec.name, None)
     return value if isinstance(value, ProviderConfig) else None
 
 
@@ -110,13 +119,15 @@ def _resolve_transcription_api_key(
 
 
 def _resolve_transcription_api_base(
-    provider: str,
+    spec: TranscriptionProviderSpec | None,
     provider_cfg: ProviderConfig | None,
 ) -> str:
     api_base = resolve_env_refs(getattr(provider_cfg, "api_base", None) or "") if provider_cfg else ""
     if api_base:
         return api_base
-    return _provider_default_api_base(provider) or ""
+    if spec is None:
+        return ""
+    return spec.default_api_base or _provider_default_api_base(spec.name) or ""
 
 
 def _extract_data_url_mime(url: str) -> str | None:
@@ -141,16 +152,17 @@ def resolve_transcription_config(config: Config) -> EffectiveTranscriptionConfig
         provider = _DEFAULT_PROVIDER
         spec = get_transcription_provider(provider)
     default_model = spec.default_model if spec else ""
-    provider_cfg = _provider_config(config, provider)
+    provider_cfg = _provider_config(config, spec)
     return EffectiveTranscriptionConfig(
         enabled=bool(getattr(top, "enabled", True)),
         provider=provider,
         model=(getattr(top, "model", None) or default_model).strip(),
         language=getattr(top, "language", None) or getattr(channels, "transcription_language", None),
         api_key=_resolve_transcription_api_key(provider, provider_cfg),
-        api_base=_resolve_transcription_api_base(provider, provider_cfg),
+        api_base=_resolve_transcription_api_base(spec, provider_cfg),
         max_duration_sec=int(getattr(top, "max_duration_sec", 120)),
         max_upload_mb=int(getattr(top, "max_upload_mb", 25)),
+        native_for_audio_presets=bool(getattr(top, "native_for_audio_presets", True)),
     )
 
 

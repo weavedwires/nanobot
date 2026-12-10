@@ -33,6 +33,12 @@ class TranscriptionProviderSpec:
     default_model: str
     adapter: str
     aliases: tuple[str, ...] = ()
+    # Endpoint used when neither the provider settings nor the channel config
+    # name one (OpenAI-compatible transcriptions by default).
+    default_api_base: str = ""
+    # ``ProvidersConfig`` entry that holds the credentials, for gateways whose
+    # transcription endpoint is registered under a custom provider name.
+    settings_name: str = ""
 
     def load_adapter(self) -> type[TranscriptionProviderAdapter]:
         module_name, _, class_name = self.adapter.partition(":")
@@ -84,6 +90,14 @@ TRANSCRIPTION_PROVIDERS: tuple[TranscriptionProviderSpec, ...] = (
         default_model="FunAudioLLM/SenseVoiceSmall",
         adapter="nanobot.providers.transcription:OpenAITranscriptionProvider",
         aliases=("silicon",),
+    ),
+    TranscriptionProviderSpec(
+        name="routerai",
+        default_model="x-ai/grok-stt-2.0",
+        adapter="nanobot.providers.transcription:OpenAITranscriptionProvider",
+        default_api_base="https://routerai.ru/api/v1",
+        settings_name="custom-routerai-ru",
+        aliases=("router_ai", "routerai-ru"),
     ),
 )
 
