@@ -95,6 +95,17 @@ def test_ssh_connection_runs_mcp_over_ssh_stdio() -> None:
     assert command[0].endswith("ssh")
     assert "danya@box" in command
     assert command[command.index("-p") + 1] == "2222"
+
+
+def test_ssh_alias_needs_no_user_or_port() -> None:
+    """A ~/.ssh/config alias carries its own HostName, User and IdentityFile."""
+    target = _target(type="ssh", mode="connect", host="ru1")
+
+    assert target.validate() is None
+    command = target.ssh_command()
+    assert "ru1" in command
+    assert "-p" not in command
+    assert not any("@" in part for part in command)
     assert command[command.index("--") + 1:] == ["nanobot", "computer", "serve", "--stdio"]
     assert "127.0.0.1" not in " ".join(command)
 

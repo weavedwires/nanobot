@@ -19,7 +19,7 @@ def test_init_http_takes_a_port(tmp_path: Path) -> None:
     target = _config(tmp_path)
 
     result = runner.invoke(
-        app, ["init", "http", "9000", "--config", str(target), "--workspace", str(tmp_path)]
+        app, ["host", "init", "http", "9000", "--config", str(target), "--workspace", str(tmp_path)]
     )
 
     assert result.exit_code == 0, result.output
@@ -32,10 +32,10 @@ def test_init_http_takes_a_port(tmp_path: Path) -> None:
 
 def test_init_http_refuses_to_overwrite(tmp_path: Path) -> None:
     target = _config(tmp_path)
-    runner.invoke(app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)])
+    runner.invoke(app, ["host", "init", "http", "--config", str(target), "--workspace", str(tmp_path)])
 
     result = runner.invoke(
-        app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)]
+        app, ["host", "init", "http", "--config", str(target), "--workspace", str(tmp_path)]
     )
 
     assert result.exit_code == 2
@@ -51,7 +51,7 @@ def test_init_https_writes_the_certificates(tmp_path: Path) -> None:
 
     result = runner.invoke(
         app,
-        ["init", "https", "9443", "--config", str(target), "--workspace", str(tmp_path),
+        ["host", "init", "https", "9443", "--config", str(target), "--workspace", str(tmp_path),
          "--certfile", str(cert), "--keyfile", str(key)],
     )
 
@@ -64,7 +64,7 @@ def test_init_https_writes_the_certificates(tmp_path: Path) -> None:
 def test_init_https_rejects_a_missing_certificate(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
-        ["init", "https", "9443", "--config", str(_config(tmp_path)), "--workspace", str(tmp_path),
+        ["host", "init", "https", "9443", "--config", str(_config(tmp_path)), "--workspace", str(tmp_path),
          "--certfile", str(tmp_path / "absent.pem"), "--keyfile", str(tmp_path / "absent.key")],
     )
 
@@ -75,7 +75,7 @@ def test_init_ssh_listener_needs_no_token(tmp_path: Path) -> None:
     target = _config(tmp_path)
 
     result = runner.invoke(
-        app, ["init", "ssh", "listener", "--config", str(target), "--workspace", str(tmp_path)]
+        app, ["host", "init", "ssh", "listener", "--config", str(target), "--workspace", str(tmp_path)]
     )
 
     assert result.exit_code == 0, result.output
@@ -90,7 +90,7 @@ def test_init_ssh_connect_records_the_bot(tmp_path: Path) -> None:
 
     result = runner.invoke(
         app,
-        ["init", "ssh", "connect", "--host", "bot.example", "--user", "ai-agent",
+        ["host", "init", "ssh", "connect", "--host", "bot.example", "--user", "ai-agent",
          "--config", str(target), "--workspace", str(tmp_path)],
     )
 
@@ -106,7 +106,7 @@ def test_init_ssh_connect_records_the_bot(tmp_path: Path) -> None:
 def test_init_ssh_connect_requires_the_bot(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
-        ["init", "ssh", "connect", "--config", str(_config(tmp_path)), "--workspace", str(tmp_path)],
+        ["host", "init", "ssh", "connect", "--config", str(_config(tmp_path)), "--workspace", str(tmp_path)],
     )
 
     assert result.exit_code != 0
@@ -115,10 +115,10 @@ def test_init_ssh_connect_requires_the_bot(tmp_path: Path) -> None:
 
 def test_show_hides_the_token_by_default(tmp_path: Path) -> None:
     target = _config(tmp_path)
-    runner.invoke(app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)])
+    runner.invoke(app, ["host", "init", "http", "--config", str(target), "--workspace", str(tmp_path)])
     token = load_config(target).token
 
-    result = runner.invoke(app, ["show", "--config", str(target)])
+    result = runner.invoke(app, ["host", "show", "--config", str(target)])
 
     assert result.exit_code == 0
     assert token not in result.output
@@ -127,19 +127,19 @@ def test_show_hides_the_token_by_default(tmp_path: Path) -> None:
 
 def test_show_can_print_the_token(tmp_path: Path) -> None:
     target = _config(tmp_path)
-    runner.invoke(app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)])
+    runner.invoke(app, ["host", "init", "http", "--config", str(target), "--workspace", str(tmp_path)])
     token = load_config(target).token
 
-    result = runner.invoke(app, ["show", "--config", str(target), "--token"])
+    result = runner.invoke(app, ["host", "show", "--config", str(target), "--token"])
 
     assert token in result.output
 
 
 def test_setup_dry_run_prints_the_unit(tmp_path: Path) -> None:
     target = _config(tmp_path)
-    runner.invoke(app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)])
+    runner.invoke(app, ["host", "init", "http", "--config", str(target), "--workspace", str(tmp_path)])
 
-    result = runner.invoke(app, ["setup", "--config", str(target), "--dry-run"])
+    result = runner.invoke(app, ["host", "setup", "--config", str(target), "--dry-run"])
 
     assert result.exit_code == 0
     assert "ExecStart=" in result.output
@@ -158,7 +158,7 @@ def test_force_command_hint_pins_the_stdio_server(tmp_path: Path) -> None:
 
 
 def test_missing_config_fails_with_a_hint(tmp_path: Path) -> None:
-    result = runner.invoke(app, ["show", "--config", str(tmp_path / "absent.json")])
+    result = runner.invoke(app, ["host", "show", "--config", str(tmp_path / "absent.json")])
 
     assert result.exit_code == 2
     assert "computer init" in result.output

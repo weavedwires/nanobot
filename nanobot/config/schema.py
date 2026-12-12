@@ -447,7 +447,7 @@ class ComputerConnectionConfig(Base):
     listen_port: int = 22  # ssh: port of this side's sshd (listen)
     host: str = ""  # ssh: address of the peer (connect)
     user: str = ""  # ssh: login on the peer
-    port: int = 22  # ssh: ssh port on the peer
+    port: int = 0  # ssh: ssh port on the peer; 0 = take it from the ssh config
     identity_file: str = ""  # ssh: optional private key
     command: list[str] = Field(default_factory=list)  # connect: run on the peer; listen: run here
     env: dict[str, str] = Field(default_factory=dict)  # extra environment for that command

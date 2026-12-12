@@ -93,8 +93,7 @@ class RemoteComputer:
                 return None
             if not conn.host.strip():
                 return f"{self.name}: connection.host is required when the bot dials"
-            if not conn.user.strip():
-                return f"{self.name}: connection.user is required when the bot dials"
+
             if conn.mode == "connect" and not (conn.command or self.ssh_command()):
                 return f"{self.name}: connection.command must not be empty"
             return None
@@ -124,9 +123,11 @@ class RemoteComputer:
             parts += ["-i", conn.identity_file]
         for option in conn.options:
             parts += ["-o", option]
+        if conn.port:
+            parts += ["-p", str(conn.port)]
+        target = f"{conn.user}@{conn.host}" if conn.user else conn.host
         command = conn.command or ["nanobot", "computer", "serve", "--stdio"]
-        parts += ["-p", str(conn.port), f"{conn.user}@{conn.host}", "--", *command]
-        return parts
+        return [*parts, target, "--", *command]
 
     def attach_command(self) -> list[str]:
         """``attach``: the bridge socket appears to the MCP client as this process's stdio."""

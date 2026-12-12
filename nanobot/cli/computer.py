@@ -21,6 +21,8 @@ from nanobot.computer.config import (
 )
 
 app = typer.Typer(help="Serve this machine's file and shell tools to a nanobot agent.")
+host_app = typer.Typer(help="This machine: its config, service and ssh roles.")
+client_app = typer.Typer(help="The bot side: which machines it knows about.")
 init_app = typer.Typer(help="Create the config for this machine.")
 ssh_init_app = typer.Typer(help="ssh configs: the side that listens and the side that dials.")
 add_app = typer.Typer(help="Register a machine in the agent config.")
@@ -187,10 +189,11 @@ def init_ssh_connect(
 
 
 init_app.add_typer(ssh_init_app, name="ssh")
-app.add_typer(init_app, name="init")
+host_app.add_typer(init_app, name="init")
+app.add_typer(host_app, name="host")
 
 
-@app.command("serve")
+@host_app.command("serve")
 def serve(
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
 ) -> None:
@@ -204,7 +207,7 @@ def serve(
     serve_config(loaded)
 
 
-@app.command("setup")
+@host_app.command("setup")
 def setup(
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
     name: str = typer.Option("nanobot-computer", "--name", help="systemd user unit name"),
@@ -237,7 +240,7 @@ def setup(
         typer.echo(force_command_hint(config_path(config), sys.executable))
 
 
-@app.command("uninstall")
+@host_app.command("uninstall")
 def uninstall(
     name: str = typer.Option("nanobot-computer", "--name", help="systemd user unit name"),
 ) -> None:
@@ -251,7 +254,7 @@ def uninstall(
     typer.echo(f"removed {target}")
 
 
-@app.command("control")
+@host_app.command("control")
 def control(
     action: str = typer.Argument(..., help="start, stop, restart or status"),
     name: str = typer.Option("nanobot-computer", "--name", help="systemd user unit name"),
@@ -265,7 +268,7 @@ def control(
         _fail(str(exc))
 
 
-@app.command("bridge")
+@host_app.command("bridge")
 def bridge(
     socket: str = typer.Option("", "--socket", help="override the derived bridge socket (debugging)"),
 ) -> None:
@@ -275,7 +278,7 @@ def bridge(
     run_bridge(socket or None)
 
 
-@app.command("attach")
+@host_app.command("attach")
 def attach(
     socket: str = typer.Option("", "--socket", help="override the derived bridge socket (debugging)"),
 ) -> None:
@@ -285,7 +288,7 @@ def attach(
     run_attach(socket or None)
 
 
-@app.command("show")
+@host_app.command("show")
 def show(
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
     secrets_out: bool = typer.Option(False, "--token", help="print the full token"),
@@ -399,10 +402,11 @@ def add_ssh_listen(
 
 
 add_app.add_typer(ssh_add_app, name="ssh")
-app.add_typer(add_app, name="add")
+client_app.add_typer(add_app, name="add")
+app.add_typer(client_app, name="client")
 
 
-@app.command("list")
+@client_app.command("list")
 def list_machines(
     config: str = typer.Option(None, "--config", "-c", help="agent config path"),
 ) -> None:
@@ -418,7 +422,7 @@ def list_machines(
         typer.echo(f"{name}: {conn.type}/{conn.mode or '-'} {where} timeout={machine.timeout}s")
 
 
-@app.command("remove")
+@client_app.command("remove")
 def remove_machine(
     name: str = typer.Argument(..., help="machine name"),
     config: str = typer.Option(None, "--config", "-c", help="agent config path"),

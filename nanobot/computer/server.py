@@ -173,8 +173,10 @@ def dial_command(config: ComputerConfig) -> list[str]:
         parts += ["-i", ssh.identity_file]
     for option in ssh.options:
         parts += ["-o", option]
-    parts += ["-p", str(ssh.port), f"{ssh.user}@{ssh.host}", "--", *ssh.command]
-    return parts
+    if ssh.port:
+        parts += ["-p", str(ssh.port)]
+    target = f"{ssh.user}@{ssh.host}" if ssh.user else ssh.host
+    return [*parts, target, "--", *ssh.command]
 
 
 def serve_dialing_bot(config: ComputerConfig) -> None:

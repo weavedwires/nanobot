@@ -109,9 +109,7 @@ class ComputerConfig:
             if ssh.mode == "connect":
                 if not ssh.host.strip():
                     raise ComputerConfigError("connection.ssh.host is required when the computer dials the bot")
-                if not ssh.user.strip():
-                    raise ComputerConfigError("connection.ssh.user is required when the computer dials the bot")
-                if not 1 <= int(ssh.port) <= 65535:
+                if ssh.port and not 1 <= int(ssh.port) <= 65535:
                     raise ComputerConfigError(f"connection.ssh.port out of range: {ssh.port}")
                 if not ssh.command:
                     raise ComputerConfigError(
