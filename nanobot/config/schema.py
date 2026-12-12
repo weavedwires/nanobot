@@ -437,6 +437,33 @@ class MCPServerConfig(Base):
     enabled_tools: list[str] = Field(default_factory=lambda: ["*"])  # Only register these tools; accepts raw MCP names or wrapped mcp_<server>_<tool> names; ["*"] = all capabilities (tools, resources, prompts); any restriction = only listed tools, no resources/prompts
 
 
+class ComputerConnectionConfig(Base):
+    """How this agent reaches one remote computer."""
+
+    type: Literal["http", "https", "ssh"] = "http"
+    token: str = ""  # http/https: bearer token printed by `nanobot computer init`
+    url: str = ""  # http/https: address of the daemon
+    mode: Literal["listen", "connect"] | None = None  # ssh: required, mirror of the computer's own mode
+    listen_port: int = 22  # ssh: port of this side's sshd (listen)
+    socket: str = ""  # ssh: unix socket the bridge exposes the incoming channel on (listen)
+    host: str = ""  # ssh: address of the peer (connect)
+    user: str = ""  # ssh: login on the peer
+    port: int = 22  # ssh: ssh port on the peer
+    identity_file: str = ""  # ssh: optional private key
+    command: list[str] = Field(default_factory=list)  # connect: run on the peer; listen: run here
+    env: dict[str, str] = Field(default_factory=dict)  # extra environment for that command
+    options: list[str] = Field(default_factory=list)  # extra ssh -o entries
+
+
+class ComputerTargetConfig(Base):
+    """A `nanobot computer` daemon that the agent can switch to."""
+
+    workspace: str = ""  # working directory on that machine for relative paths
+    timeout: float = Field(default=10.0, gt=0)  # seconds per call and per reachability check
+    notify_interval: float = Field(default=15.0, gt=0)  # seconds between reachability pings after a failed call
+    connection: ComputerConnectionConfig = Field(default_factory=ComputerConnectionConfig)
+
+
 class ToolsConfig(Base):
     """Root settings assembled from tool-owned configuration models."""
 
@@ -467,6 +494,7 @@ class ToolsConfig(Base):
         ),
     )  # allow non-local WebUI clients to install optional packages and agent skills
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
+    computers: dict[str, ComputerTargetConfig] = Field(default_factory=dict)
     ssrf_whitelist: list[str] = Field(default_factory=list)  # CIDR ranges to exempt from SSRF blocking (e.g. ["100.64.0.0/10"] for Tailscale)
 
 

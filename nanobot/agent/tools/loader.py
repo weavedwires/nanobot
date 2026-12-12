@@ -130,6 +130,9 @@ class ToolLoader:
                     registry.unregister(name)
                 registered = [name for name in registered if name not in replaced]
                 builtin_names.difference_update(replaced)
+        from nanobot.agent.tools.computers import apply_computer_routing
+
+        apply_computer_routing(ctx, registry)
         return registered
 
 

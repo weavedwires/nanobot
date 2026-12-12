@@ -1265,6 +1265,9 @@ class Consolidator:
         lock = self.get_lock(session_key)
         async with lock:
             await self.sessions.state.discard(session_key)
+            from nanobot.computer import state as computer_state
+
+            computer_state.clear(session_key)
             session = await self.sessions.state.get(session_key)
 
             archive_start = session.last_archived
