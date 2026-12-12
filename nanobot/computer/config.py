@@ -75,7 +75,7 @@ class ComputerConfig:
     connection: ConnectionConfig = field(default_factory=ConnectionConfig)
 
     def validate(self) -> None:
-        if not str(self.token or "").strip():
+        if self.connection.type in {"http", "https"} and not str(self.token or "").strip():
             raise ComputerConfigError(
                 "token is required: run `nanobot computer init` and use the generated one"
             )
@@ -212,14 +212,16 @@ def write_config(config: ComputerConfig, path: str | Path | None = None, *, forc
 def init_config(path: str | Path | None = None, *, listen: str | None = None,
                 port: int | None = None, workspace: str | None = None,
                 connection_type: ConnectionType = "http",
+                ssh_mode: SshMode | None = None,
                 force: bool = False) -> tuple[Path, ComputerConfig]:
     config = ComputerConfig(
-        token=generate_token(),
+        token=generate_token() if connection_type != "ssh" else "",
         workspace=str(workspace or Path.home()),
         connection=ConnectionConfig(
             type=connection_type,
             listen=listen or DEFAULT_LISTEN,
             port=int(port or DEFAULT_PORT),
+            ssh=SshConfig(mode=ssh_mode),
         ),
     )
     config.validate()

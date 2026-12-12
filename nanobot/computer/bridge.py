@@ -20,6 +20,8 @@ import os
 import sys
 from pathlib import Path
 
+from nanobot.computer.socket_path import default_socket_path
+
 CHUNK = 65536
 
 
@@ -127,11 +129,11 @@ async def _stdin_to(writer: asyncio.StreamWriter) -> None:
         await writer.drain()
 
 
-def run_bridge(socket_path: str | Path) -> None:
-    """Listen side: expose this ssh session's bytes on ``socket_path``."""
-    asyncio.run(_serve_bridge(Path(socket_path).expanduser()))
+def run_bridge(socket_path: str | Path | None = None) -> None:
+    """Listen side: expose this ssh session's bytes on the bridge socket."""
+    asyncio.run(_serve_bridge(Path(socket_path).expanduser() if socket_path else default_socket_path()))
 
 
-def run_attach(socket_path: str | Path) -> None:
-    """Bot side: turn ``socket_path`` into the stdio transport of the MCP client."""
-    asyncio.run(_attach(Path(socket_path).expanduser()))
+def run_attach(socket_path: str | Path | None = None) -> None:
+    """Bot side: turn the bridge socket into the stdio transport of the MCP client."""
+    asyncio.run(_attach(Path(socket_path).expanduser() if socket_path else default_socket_path()))

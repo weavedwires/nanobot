@@ -445,7 +445,6 @@ class ComputerConnectionConfig(Base):
     url: str = ""  # http/https: address of the daemon
     mode: Literal["listen", "connect"] | None = None  # ssh: required, mirror of the computer's own mode
     listen_port: int = 22  # ssh: port of this side's sshd (listen)
-    socket: str = ""  # ssh: unix socket the bridge exposes the incoming channel on (listen)
     host: str = ""  # ssh: address of the peer (connect)
     user: str = ""  # ssh: login on the peer
     port: int = 22  # ssh: ssh port on the peer

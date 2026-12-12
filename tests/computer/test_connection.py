@@ -52,22 +52,16 @@ def test_computer_config_requires_ssh_mode(tmp_path) -> None:
         raise AssertionError("ssh without mode was accepted")
 
 
-def test_ssh_listen_requires_the_bridge_socket() -> None:
+def test_ssh_listen_needs_nothing_but_the_mode() -> None:
     target = _target(type="ssh", mode="listen")
 
-    assert "socket is required" in (target.validate() or "")
-
-
-def test_ssh_listen_attaches_to_the_bridge_socket() -> None:
-    target = _target(type="ssh", mode="listen", socket="/run/user/1001/comp.sock")
-
     assert target.validate() is None
-    assert target.attach_command() == ["nanobot", "computer", "attach", "--socket", "/run/user/1001/comp.sock"]
+    assert target.attach_command() == ["nanobot", "computer", "attach"]
 
 
 def test_ssh_listen_accepts_an_explicit_attach_command() -> None:
     target = _target(
-        type="ssh", mode="listen", socket="/tmp/s.sock",
+        type="ssh", mode="listen",
         command=["/opt/venv/bin/python", "-m", "nanobot.cli", "computer", "attach"],
     )
 

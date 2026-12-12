@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from nanobot.computer import socket_path
+
+
+def test_socket_lives_in_the_user_runtime_dir(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+
+    path = socket_path.default_socket_path()
+
+    assert path == tmp_path / "nanobot-computer" / "bridge.sock"
+
+
+def test_socket_falls_back_when_the_runtime_dir_is_absent(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(socket_path.Path, "is_dir", lambda self: False, raising=False)
+
+    path = socket_path.default_socket_path()
+
+    assert path.name == "bridge.sock"
+    assert f"nanobot-computer-{os.getuid()}" in str(path)
+
+
+def test_both_sides_derive_the_same_path(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+
+    assert socket_path.socket_dir() / "bridge.sock" == socket_path.default_socket_path()

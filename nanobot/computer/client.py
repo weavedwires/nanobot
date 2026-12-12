@@ -90,11 +90,6 @@ class RemoteComputer:
             if conn.mode is None:
                 return f"{self.name}: connection.mode is required for ssh (listen or connect)"
             if conn.mode == "listen":
-                if not conn.socket.strip():
-                    return (
-                        f"{self.name}: connection.socket is required when the bot listens "
-                        "(the bridge publishes the incoming ssh channel there)"
-                    )
                 return None
             if not conn.host.strip():
                 return f"{self.name}: connection.host is required when the bot dials"
@@ -138,7 +133,7 @@ class RemoteComputer:
         command = list(self.connection.command or [])
         if command:
             return command
-        return ["nanobot", "computer", "attach", "--socket", str(self.connection.socket)]
+        return ["nanobot", "computer", "attach"]
 
     def _stdio_params(self) -> Any:
         from mcp import StdioServerParameters
