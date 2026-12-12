@@ -92,6 +92,10 @@ from nanobot.cli.remote import app as remote_app  # noqa: E402
 
 app.add_typer(remote_app, name="remote")
 
+from nanobot.cli.computer import app as computer_app  # noqa: E402
+
+app.add_typer(computer_app, name="computer")
+
 def version_callback(value: bool):
     if value:
         console.print(f"{__logo__} nanobot v{__version__}")
