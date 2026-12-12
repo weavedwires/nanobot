@@ -1,4 +1,4 @@
-"""`nanobot computer`: serve this machine's file and shell tools to the bot over MCP."""
+"""`nanobot computer`: run this machine's tools over MCP, and manage the machines the bot knows."""
 
 from __future__ import annotations
 
@@ -21,6 +21,10 @@ from nanobot.computer.config import (
 )
 
 app = typer.Typer(help="Serve this machine's file and shell tools to a nanobot agent.")
+init_app = typer.Typer(help="Create the config for this machine.")
+ssh_init_app = typer.Typer(help="ssh configs: the side that listens and the side that dials.")
+add_app = typer.Typer(help="Register a machine in the agent config.")
+ssh_add_app = typer.Typer(help="ssh machines, either dialed by the bot or dialing it.")
 
 
 def _fail(message: str) -> NoReturn:
@@ -32,48 +36,165 @@ def _agent_snippet(config, name: str) -> str:
     conn = config.connection
     scheme = "https" if conn.type == "https" or conn.tls.enabled else "http"
     host = "127.0.0.1" if conn.listen in {"0.0.0.0", "::"} else conn.listen
-    payload = {
+    payload: dict[str, object] = {
         "timeout": 10,
         "connection": {
-            "type": "stdio" if conn.type == "stdio" else conn.type,
-            "token": "" if conn.type == "stdio" else config.token,
-            "url": "" if conn.type == "stdio" else f"{scheme}://{host}:{conn.port}",
+            "type": conn.type,
+            "token": "" if conn.type in {"ssh", "stdio"} else config.token,
+            "url": "" if conn.type == "ssh" else f"{scheme}://{host}:{conn.port}",
         },
     }
-    if conn.type == "stdio":
-        payload["connection"]["mode"] = "connect"
+    if conn.type == "ssh":
+        payload["connection"]["mode"] = "connect" if conn.ssh.mode == "listen" else "listen"
     return json.dumps({"tools": {"computers": {name: payload}}}, indent=2)
 
 
-@app.command("init")
-def init(
-    config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
-    listen: str = typer.Option(DEFAULT_LISTEN, "--listen", help="address to bind"),
-    port: int = typer.Option(DEFAULT_PORT, "--port", help="port to bind"),
-    workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
-    transport: str = typer.Option("http", "--type", help="http, https or stdio"),
-    force: bool = typer.Option(False, "--force", help="overwrite the config and rotate the token"),
-) -> None:
-    """Create the computer side config with a fresh token."""
+def _write(kind: str, path: Path | None, listen: str, port: int, workspace: str | None,
+           force: bool, ssh_mode: str | None = None) -> None:
     try:
-        path, config = init_config(
-            config, listen=listen, port=port, workspace=workspace,
-            connection_type=transport, force=force,
+        target, config = init_config(
+            path, listen=listen, port=port, workspace=workspace,
+            connection_type=kind, force=force, ssh_mode=ssh_mode,
         )
     except ComputerConfigError as exc:
         _fail(str(exc))
-    typer.echo(f"wrote {path}")
+    typer.echo(f"wrote {target}")
     typer.echo(f"work: {config.workspace_path}")
     typer.echo("")
-    typer.echo("Paste this under tools in the agent config.json and rename the key:")
+    typer.echo("Register this machine on the bot:")
     typer.echo(_agent_snippet(config, socket.gethostname().split(".")[0] or "computer"))
+
+
+def _write_ssh(mode: str, path: Path | None, workspace: str | None, host: str, user: str,
+               port: int, command: list[str], force: bool) -> None:
+    try:
+        from nanobot.computer.config import ComputerConfig, ConnectionConfig, SshConfig, TlsConfig
+
+        target = config_path(path)
+        if target.exists() and not force:
+            raise ComputerConfigError(
+                f"config already exists: {target} (use --force to overwrite and rotate the token)"
+            )
+        ssh = SshConfig(
+            mode=mode,  # type: ignore[arg-type]
+            host=host,
+            user=user,
+            port=port,
+            command=list(command),
+        )
+        config = ComputerConfig(
+            token="",
+            workspace=str(workspace or Path.home()),
+            connection=ConnectionConfig(type="ssh", listen=DEFAULT_LISTEN, port=DEFAULT_PORT,
+                                        tls=TlsConfig(), ssh=ssh),
+        )
+        config.validate()
+        from nanobot.computer import config as config_module
+
+        config_module.write_config(config, path, force=True)
+    except ComputerConfigError as exc:
+        _fail(str(exc))
+    typer.echo(f"wrote {target}")
+    typer.echo(f"work: {config.workspace_path}")
+    if mode == "listen":
+        typer.echo("")
+        typer.echo("This machine is the ssh listen side; on the bot set mode = connect.")
+    else:
+        typer.echo("")
+        typer.echo(f"dials {user}@{host}:{port}: " + " ".join(command or ["nanobot", "computer", "bridge"]))
+
+
+@init_app.command("http")
+def init_http(
+    port: int = typer.Argument(DEFAULT_PORT, help="port to listen on"),
+    listen: str = typer.Option(DEFAULT_LISTEN, "--listen", help="address to bind"),
+    workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
+    config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
+    force: bool = typer.Option(False, "--force", help="overwrite the config and rotate the token"),
+) -> None:
+    """Plain HTTP listener with a bearer token."""
+    _write("http", config, listen, port, workspace, force)
+
+
+@init_app.command("https")
+def init_https(
+    port: int = typer.Argument(DEFAULT_PORT, help="port to listen on"),
+    listen: str = typer.Option(DEFAULT_LISTEN, "--listen", help="address to bind"),
+    certfile: str = typer.Option(..., "--certfile", help="TLS certificate"),
+    keyfile: str = typer.Option(..., "--keyfile", help="TLS private key"),
+    workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
+    config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
+    force: bool = typer.Option(False, "--force", help="overwrite the config and rotate the token"),
+) -> None:
+    """HTTPS listener: the bot must reach it over TLS."""
+    from nanobot.computer.config import init_config as _init
+
+    try:
+        target, cfg = _init(config, listen=listen, port=port, workspace=workspace,
+                            connection_type="http", force=force)
+    except ComputerConfigError as exc:
+        _fail(str(exc))
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    payload["connection"]["type"] = "https"
+    payload["connection"]["tls"] = {"enabled": True, "certfile": certfile, "keyfile": keyfile}
+    target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    try:
+        load_config(target)
+    except ComputerConfigError as exc:
+        target.unlink(missing_ok=True)
+        _fail(str(exc))
+    typer.echo(f"wrote {target}")
+    typer.echo(f"work: {cfg.workspace_path}")
+    typer.echo(f"tls:  {certfile}")
+
+
+@ssh_init_app.command("listener")
+def init_ssh_listener(
+    workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
+    ssh_port: int = typer.Option(22, "--ssh-port", help="port of this machine's sshd"),
+    config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
+    force: bool = typer.Option(False, "--force", help="overwrite the config"),
+) -> None:
+    """This machine keeps an sshd; the bot dials in and runs the MCP server here."""
+    try:
+        target, cfg = init_config(
+            config, workspace=workspace, connection_type="ssh", force=force, ssh_mode="listen",
+        )
+    except ComputerConfigError as exc:
+        _fail(str(exc))
+    typer.echo(f"wrote {target}")
+    typer.echo(f"work: {cfg.workspace_path}")
+    typer.echo(f"sshd: port {ssh_port} (system sshd; the bot runs `nanobot computer serve --stdio`)")
+    typer.echo("")
+    typer.echo("On the bot:")
+    typer.echo(_agent_snippet(cfg, socket.gethostname().split(".")[0] or "computer"))
+
+
+@ssh_init_app.command("connect")
+def init_ssh_connect(
+    host: str = typer.Option(..., "--host", help="address of the bot"),
+    user: str = typer.Option(..., "--user", help="ssh login on the bot"),
+    ssh_port: int = typer.Option(22, "--ssh-port", help="ssh port on the bot"),
+    workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
+    command: list[str] = typer.Option(
+        ["nanobot", "computer", "bridge"], "--command", help="command the bot runs for the channel",
+    ),
+    config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
+    force: bool = typer.Option(False, "--force", help="overwrite the config"),
+) -> None:
+    """This machine dials the bot over ssh and serves MCP over that channel."""
+    _write_ssh("connect", config, workspace, host, user, ssh_port, command, force)
+
+
+init_app.add_typer(ssh_init_app, name="ssh")
+app.add_typer(init_app, name="init")
 
 
 @app.command("serve")
 def serve(
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
 ) -> None:
-    """Run the computer side in the foreground."""
+    """Run this machine's side in the foreground."""
     from nanobot.computer.server import serve as serve_config
 
     try:
@@ -90,9 +211,7 @@ def setup(
     no_start: bool = typer.Option(False, "--no-start", help="install without starting"),
     dry_run: bool = typer.Option(False, "--dry-run", help="print the unit instead of installing it"),
 ) -> None:
-    """Install and start the computer side as a systemd user service."""
-    import sys as _sys
-
+    """Install and start this machine's side as a systemd user service."""
     from nanobot.computer.service import (
         ServiceError,
         force_command_hint,
@@ -105,7 +224,7 @@ def setup(
         loaded = load_config(config)
         if dry_run:
             typer.echo(f"# {unit_path(name)}")
-            typer.echo(render_unit(config_path=config_path(config), python=_sys.executable, name=name))
+            typer.echo(render_unit(config_path=config_path(config), python=sys.executable, name=name))
             return
         target = install(config_path=config_path(config), name=name, start_now=not no_start)
     except (ComputerConfigError, ServiceError) as exc:
@@ -114,9 +233,8 @@ def setup(
     ssh = loaded.connection.ssh
     if loaded.connection.type == "ssh" and ssh.mode == "listen":
         typer.echo("")
-        typer.echo("This computer is the ssh listen side; allow the bot to run only the server:")
+        typer.echo("This machine is the ssh listen side; allow the bot to run only the server:")
         typer.echo(force_command_hint(config_path(config), sys.executable))
-    typer.echo(f"listening: {loaded.listen}:{loaded.port} (workspace {loaded.workspace_path})")
 
 
 @app.command("uninstall")
@@ -149,22 +267,22 @@ def control(
 
 @app.command("bridge")
 def bridge(
-    socket: str = typer.Option(..., "--socket", help="unix socket to expose the incoming ssh channel on"),
+    socket: str = typer.Option("", "--socket", help="override the derived bridge socket (debugging)"),
 ) -> None:
     """Listen side of an ssh channel: sshd runs this, the bot attaches to the socket."""
     from nanobot.computer.bridge import run_bridge
 
-    run_bridge(socket)
+    run_bridge(socket or None)
 
 
 @app.command("attach")
 def attach(
-    socket: str = typer.Option(..., "--socket", help="unix socket the bridge published"),
+    socket: str = typer.Option("", "--socket", help="override the derived bridge socket (debugging)"),
 ) -> None:
     """Bot side: present the bridged channel to the MCP client as stdio."""
     from nanobot.computer.bridge import run_attach
 
-    run_attach(socket)
+    run_attach(socket or None)
 
 
 @app.command("show")
@@ -172,7 +290,7 @@ def show(
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
     secrets_out: bool = typer.Option(False, "--token", help="print the full token"),
 ) -> None:
-    """Print the effective config and the agent-side snippet."""
+    """Print this machine's config."""
     try:
         loaded = load_config(config)
     except ComputerConfigError as exc:
@@ -181,12 +299,135 @@ def show(
     typer.echo(f"config: {config_path(config)}")
     typer.echo(f"work:   {loaded.workspace_path}")
     typer.echo(f"type:   {conn.type}")
-    typer.echo(f"listen: {conn.listen}:{conn.port}")
+    if conn.type in {"http", "https"}:
+        typer.echo(f"listen: {conn.listen}:{conn.port}")
     if conn.type == "https" or conn.tls.enabled:
         typer.echo(f"tls:    {conn.tls.certfile}")
-    if conn.type == "stdio":
-        typer.echo("stdio:  agent runs ssh and speaks MCP over the session")
+    if conn.type == "ssh":
+        if conn.ssh.mode == "connect":
+            typer.echo(f"ssh:    dials {conn.ssh.user}@{conn.ssh.host}:{conn.ssh.port}")
+        else:
+            typer.echo(f"sshd:   port {conn.ssh.listen_port}")
     if secrets_out:
         typer.echo(f"token:  {loaded.token}")
-    else:
+    elif loaded.token:
         typer.echo(f"token:  {loaded.token[:6]}… (hidden, use --token to show it)")
+
+
+def _agent_config_path(path: str | None) -> Path:
+    from nanobot.config.loader import get_config_path
+
+    return Path(path).expanduser() if path else get_config_path()
+
+
+def _load_agent(path: str | None):
+    from nanobot.config.loader import load_config as load_agent_config
+
+    return load_agent_config(_agent_config_path(path))
+
+
+def _save_agent(config, path: str | None) -> Path:
+    from nanobot.config.loader import save_config as save_agent_config
+
+    target = _agent_config_path(path)
+    save_agent_config(config, target)
+    return target
+
+
+def _add(name: str, path: str | None, connection: dict, timeout: float, notify_interval: float) -> None:
+    from nanobot.config.schema import ComputerConnectionConfig, ComputerTargetConfig
+
+    config = _load_agent(path)
+    target = ComputerTargetConfig.model_validate(
+        {
+            "timeout": timeout,
+            "notify_interval": notify_interval,
+            "connection": connection,
+        }
+    )
+    ComputerConnectionConfig.model_validate(connection)
+    from nanobot.computer.client import RemoteComputer
+
+    problem = RemoteComputer.from_config(name, target).validate()
+    if problem:
+        _fail(problem)
+    config.tools.computers[name] = target
+    written = _save_agent(config, path)
+    typer.echo(f"{name}: {target.connection.type} "
+               f"({'-> ' + target.connection.host if target.connection.host else target.connection.url})")
+    typer.echo(f"config: {written}")
+
+
+@add_app.command("http")
+def add_http(
+    name: str = typer.Argument(..., help="machine name used by change_computer"),
+    url: str = typer.Argument(..., help="http(s)://host:port of the machine"),
+    token: str = typer.Option("", "--token", help="bearer token printed by `nanobot computer init`"),
+    timeout: float = typer.Option(10.0, "--timeout", help="seconds per call"),
+    notify_interval: float = typer.Option(15.0, "--notify-interval", help="seconds between pings after a failure"),
+    config: str = typer.Option(None, "--config", "-c", help="agent config path"),
+) -> None:
+    """Register a machine the bot reaches over http or https."""
+    _add(name, config, {"type": "https" if url.startswith("https://") else "http",
+                        "url": url, "token": token}, timeout, notify_interval)
+
+
+@ssh_add_app.command("connect")
+def add_ssh_connect(
+    name: str = typer.Argument(..., help="machine name used by change_computer"),
+    host: str = typer.Option(..., "--host", help="address of the machine"),
+    user: str = typer.Option(..., "--user", help="ssh login on the machine"),
+    ssh_port: int = typer.Option(22, "--ssh-port", help="ssh port on the machine"),
+    timeout: float = typer.Option(10.0, "--timeout", help="seconds per call"),
+    notify_interval: float = typer.Option(15.0, "--notify-interval", help="seconds between pings after a failure"),
+    config: str = typer.Option(None, "--config", "-c", help="agent config path"),
+) -> None:
+    """Register a machine the bot dials over ssh."""
+    _add(name, config, {"type": "ssh", "mode": "connect", "host": host, "user": user,
+                        "port": ssh_port}, timeout, notify_interval)
+
+
+@ssh_add_app.command("listen")
+def add_ssh_listen(
+    name: str = typer.Argument(..., help="machine name used by change_computer"),
+    timeout: float = typer.Option(10.0, "--timeout", help="seconds per call"),
+    notify_interval: float = typer.Option(15.0, "--notify-interval", help="seconds between pings after a failure"),
+    config: str = typer.Option(None, "--config", "-c", help="agent config path"),
+) -> None:
+    """Register a machine that dials the bot over ssh."""
+    _add(name, config, {"type": "ssh", "mode": "listen"}, timeout, notify_interval)
+
+
+add_app.add_typer(ssh_add_app, name="ssh")
+app.add_typer(add_app, name="add")
+
+
+@app.command("list")
+def list_machines(
+    config: str = typer.Option(None, "--config", "-c", help="agent config path"),
+) -> None:
+    """List the machines registered in the agent config."""
+    loaded = _load_agent(config)
+    machines = loaded.tools.computers
+    if not machines:
+        typer.echo("no machines configured (add one with `nanobot computer add ...`)")
+        return
+    for name, machine in sorted(machines.items()):
+        conn = machine.connection
+        where = conn.url or (f"{conn.user}@{conn.host}:{conn.port}" if conn.host else "local ssh")
+        typer.echo(f"{name}: {conn.type}/{conn.mode or '-'} {where} timeout={machine.timeout}s")
+
+
+@app.command("remove")
+def remove_machine(
+    name: str = typer.Argument(..., help="machine name"),
+    config: str = typer.Option(None, "--config", "-c", help="agent config path"),
+) -> None:
+    """Forget a machine in the agent config."""
+    loaded = _load_agent(config)
+    if name not in loaded.tools.computers:
+        _fail(f"unknown machine: {name}")
+    del loaded.tools.computers[name]
+    written = _save_agent(loaded, config)
+    typer.echo(f"removed {name}")
+    typer.echo(f"config: {written}")

@@ -11,32 +11,111 @@ from nanobot.computer.config import ComputerConfigError, load_config
 runner = CliRunner()
 
 
-def test_init_writes_a_config_and_prints_the_agent_snippet(tmp_path: Path) -> None:
-    target = tmp_path / "computer.json"
+def _config(tmp_path: Path) -> Path:
+    return tmp_path / "computer.json"
 
-    result = runner.invoke(app, ["init", "--config", str(target), "--workspace", str(tmp_path)])
+
+def test_init_http_takes_a_port(tmp_path: Path) -> None:
+    target = _config(tmp_path)
+
+    result = runner.invoke(
+        app, ["init", "http", "9000", "--config", str(target), "--workspace", str(tmp_path)]
+    )
 
     assert result.exit_code == 0, result.output
-    assert target.exists()
-    assert '"computers"' in result.output
     config = load_config(target)
+    assert config.connection.type == "http"
+    assert config.connection.port == 9000
     assert config.token
-    assert config.token in result.output
+    assert '"computers"' in result.output
 
 
-def test_init_refuses_to_overwrite_without_force(tmp_path: Path) -> None:
-    target = tmp_path / "computer.json"
-    runner.invoke(app, ["init", "--config", str(target), "--workspace", str(tmp_path)])
+def test_init_http_refuses_to_overwrite(tmp_path: Path) -> None:
+    target = _config(tmp_path)
+    runner.invoke(app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)])
 
-    result = runner.invoke(app, ["init", "--config", str(target), "--workspace", str(tmp_path)])
+    result = runner.invoke(
+        app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)]
+    )
 
     assert result.exit_code == 2
     assert "already exists" in result.output
 
 
+def test_init_https_writes_the_certificates(tmp_path: Path) -> None:
+    target = _config(tmp_path)
+    cert = tmp_path / "cert.pem"
+    key = tmp_path / "key.pem"
+    cert.write_text("cert")
+    key.write_text("key")
+
+    result = runner.invoke(
+        app,
+        ["init", "https", "9443", "--config", str(target), "--workspace", str(tmp_path),
+         "--certfile", str(cert), "--keyfile", str(key)],
+    )
+
+    assert result.exit_code == 0, result.output
+    config = load_config(target)
+    assert config.connection.type == "https"
+    assert config.connection.tls.certfile == str(cert)
+
+
+def test_init_https_rejects_a_missing_certificate(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        ["init", "https", "9443", "--config", str(_config(tmp_path)), "--workspace", str(tmp_path),
+         "--certfile", str(tmp_path / "absent.pem"), "--keyfile", str(tmp_path / "absent.key")],
+    )
+
+    assert result.exit_code == 2
+
+
+def test_init_ssh_listener_needs_no_token(tmp_path: Path) -> None:
+    target = _config(tmp_path)
+
+    result = runner.invoke(
+        app, ["init", "ssh", "listener", "--config", str(target), "--workspace", str(tmp_path)]
+    )
+
+    assert result.exit_code == 0, result.output
+    config = load_config(target)
+    assert config.connection.type == "ssh"
+    assert config.connection.ssh.mode == "listen"
+    assert config.token == ""
+
+
+def test_init_ssh_connect_records_the_bot(tmp_path: Path) -> None:
+    target = _config(tmp_path)
+
+    result = runner.invoke(
+        app,
+        ["init", "ssh", "connect", "--host", "bot.example", "--user", "ai-agent",
+         "--config", str(target), "--workspace", str(tmp_path)],
+    )
+
+    assert result.exit_code == 0, result.output
+    config = load_config(target)
+    assert config.connection.ssh.mode == "connect"
+    assert config.connection.ssh.host == "bot.example"
+    assert config.connection.ssh.user == "ai-agent"
+    assert config.connection.ssh.command == ["nanobot", "computer", "bridge"]
+    assert "dials ai-agent@bot.example" in result.output
+
+
+def test_init_ssh_connect_requires_the_bot(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        ["init", "ssh", "connect", "--config", str(_config(tmp_path)), "--workspace", str(tmp_path)],
+    )
+
+    assert result.exit_code != 0
+    assert "host" in result.output
+
+
 def test_show_hides_the_token_by_default(tmp_path: Path) -> None:
-    target = tmp_path / "computer.json"
-    runner.invoke(app, ["init", "--config", str(target), "--workspace", str(tmp_path)])
+    target = _config(tmp_path)
+    runner.invoke(app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)])
     token = load_config(target).token
 
     result = runner.invoke(app, ["show", "--config", str(target)])
@@ -47,8 +126,8 @@ def test_show_hides_the_token_by_default(tmp_path: Path) -> None:
 
 
 def test_show_can_print_the_token(tmp_path: Path) -> None:
-    target = tmp_path / "computer.json"
-    runner.invoke(app, ["init", "--config", str(target), "--workspace", str(tmp_path)])
+    target = _config(tmp_path)
+    runner.invoke(app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)])
     token = load_config(target).token
 
     result = runner.invoke(app, ["show", "--config", str(target), "--token"])
@@ -57,8 +136,8 @@ def test_show_can_print_the_token(tmp_path: Path) -> None:
 
 
 def test_setup_dry_run_prints_the_unit(tmp_path: Path) -> None:
-    target = tmp_path / "computer.json"
-    runner.invoke(app, ["init", "--config", str(target), "--workspace", str(tmp_path)])
+    target = _config(tmp_path)
+    runner.invoke(app, ["init", "http", "--config", str(target), "--workspace", str(tmp_path)])
 
     result = runner.invoke(app, ["setup", "--config", str(target), "--dry-run"])
 
@@ -86,7 +165,7 @@ def test_missing_config_fails_with_a_hint(tmp_path: Path) -> None:
 
 
 def test_daemon_rejects_a_bad_config(tmp_path: Path) -> None:
-    target = tmp_path / "computer.json"
+    target = _config(tmp_path)
     target.write_text(json.dumps({"workspace": str(tmp_path)}), encoding="utf-8")
 
     try:
