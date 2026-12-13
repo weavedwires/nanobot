@@ -42,7 +42,8 @@ def test_computer_tools_read_and_write_files(tmp_path: Path) -> None:
 def test_computer_tools_are_not_confined_to_the_workspace(tmp_path: Path) -> None:
     import asyncio
 
+    outside = tmp_path.parent / "outside-workspace.txt"
+    outside.write_text("outside")
     tools = ComputerTools(tmp_path)
-    target = Path("/etc/hostname")
 
-    assert asyncio.run(tools.call("read_file", {"path": str(target)}))
+    assert "outside" in asyncio.run(tools.call("read_file", {"path": str(outside)}))

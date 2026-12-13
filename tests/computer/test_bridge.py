@@ -9,6 +9,10 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the bridge uses unix sockets"
+)
+
 
 def _spawn(code: str, env: dict[str, str]) -> subprocess.Popen[bytes]:
     return subprocess.Popen(

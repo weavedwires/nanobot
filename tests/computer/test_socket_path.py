@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
+import pytest
+
 from nanobot.computer import socket_path
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the bridge socket is a unix socket"
+)
 
 
 def test_socket_lives_in_the_user_runtime_dir(monkeypatch, tmp_path: Path) -> None:

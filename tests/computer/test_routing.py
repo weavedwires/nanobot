@@ -8,7 +8,7 @@ from nanobot.agent.tools.base import Tool, ToolResult
 from nanobot.agent.tools.computers import ComputerRoutedTool
 from nanobot.agent.tools.context import RequestContext, request_context
 from nanobot.computer import state
-from nanobot.computer.client import ComputerUnreachable
+from nanobot.computer.client import ComputerUnreachableError
 from nanobot.computer.registry import ComputerRegistry
 
 
@@ -41,7 +41,7 @@ class _DeadRemote:
     name = "box"
 
     async def call(self, tool: str, arguments: dict[str, Any]) -> str:
-        raise ComputerUnreachable("box: ConnectionRefusedError")
+        raise ComputerUnreachableError("box: ConnectionRefusedError")
 
 
 class _Registry(ComputerRegistry):
@@ -111,7 +111,7 @@ class _FakeRegistry:
 
     async def require_reachable(self, name: str):
         if not self._reachable:
-            raise ComputerUnreachable("box: ConnectionRefusedError")
+            raise ComputerUnreachableError("box: ConnectionRefusedError")
         return _Remote(name)
 
     def get(self, name):

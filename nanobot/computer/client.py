@@ -11,7 +11,7 @@ from typing import Any
 from nanobot.config.schema import ComputerConnectionConfig, ComputerTargetConfig
 
 
-class ComputerUnreachable(RuntimeError):
+class ComputerUnreachableError(RuntimeError):
     """Raised when a remote computer does not answer in time."""
 
 
@@ -165,16 +165,16 @@ class RemoteComputer:
             await worker.stop()
 
     async def check(self) -> None:
-        """Raise ComputerUnreachable unless the computer side answers."""
+        """Raise ComputerUnreachableError unless the computer side answers."""
         problem = self.validate()
         if problem:
-            raise ComputerUnreachable(problem)
+            raise ComputerUnreachableError(problem)
         if self.connection.type == "ssh":
             try:
                 await self._stdio_call(lambda session: session.list_tools(), self.timeout)
                 return
             except Exception as exc:  # noqa: BLE001 - any failure means "not reachable"
-                raise ComputerUnreachable(f"{self.name}: {_root_cause(exc)}") from exc
+                raise ComputerUnreachableError(f"{self.name}: {_root_cause(exc)}") from exc
         import httpx
 
         try:
@@ -182,12 +182,12 @@ class RemoteComputer:
                 response = await client.get(f"{self.base_url}/healthz")
                 response.raise_for_status()
         except Exception as exc:  # noqa: BLE001 - any transport failure means "not reachable"
-            raise ComputerUnreachable(f"{self.name}: unreachable ({_root_cause(exc)})") from exc
+            raise ComputerUnreachableError(f"{self.name}: unreachable ({_root_cause(exc)})") from exc
 
     async def call(self, tool: str, arguments: dict[str, Any]) -> str:
         problem = self.validate()
         if problem:
-            raise ComputerUnreachable(problem)
+            raise ComputerUnreachableError(problem)
         try:
             if self.connection.type == "ssh":
                 result = await self._stdio_call(
@@ -208,7 +208,7 @@ class RemoteComputer:
                         result = await session.call_tool(tool, dict(arguments))
                         return _flatten(result)
         except Exception as exc:  # noqa: BLE001 - reported to the caller as a tool result
-            raise ComputerUnreachable(f"{self.name}: {_root_cause(exc)}") from exc
+            raise ComputerUnreachableError(f"{self.name}: {_root_cause(exc)}") from exc
 
 
 class _StdioSession:

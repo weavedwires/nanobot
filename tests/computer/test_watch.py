@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from nanobot.computer.client import ComputerUnreachable
+from nanobot.computer.client import ComputerUnreachableError
 from nanobot.computer.watch import ReachabilityWatcher
 
 
@@ -27,7 +27,7 @@ class _Flaky:
     async def check(self) -> None:
         self.checks += 1
         if self.checks <= self._fail_times:
-            raise ComputerUnreachable(f"{self.name}: down")
+            raise ComputerUnreachableError(f"{self.name}: down")
 
 
 def test_watcher_reports_when_the_machine_comes_back() -> None:

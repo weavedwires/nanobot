@@ -4,11 +4,10 @@ import asyncio
 import socket
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
-from nanobot.computer.client import ComputerUnreachable, RemoteComputer
+from nanobot.computer.client import ComputerUnreachableError, RemoteComputer
 from nanobot.computer.config import ComputerConfig, ConnectionConfig
 from nanobot.computer.server import BearerAuth, build_app
 from nanobot.config.schema import ComputerConnectionConfig
@@ -70,14 +69,14 @@ def test_http_call_requires_the_token(live_computer) -> None:
     port, _ = live_computer
     target = _target(port, token="wrong")
 
-    with pytest.raises(ComputerUnreachable):
+    with pytest.raises(ComputerUnreachableError):
         asyncio.run(target.call("exec", {"command": "pwd"}))
 
 
 def test_http_check_reports_a_closed_port() -> None:
     target = _target(_free_port(), token="secret")
 
-    with pytest.raises(ComputerUnreachable, match="unreachable"):
+    with pytest.raises(ComputerUnreachableError, match="unreachable"):
         asyncio.run(target.check())
 
 
@@ -86,5 +85,5 @@ def test_missing_url_is_reported_before_any_request() -> None:
         name="box", connection=ComputerConnectionConfig(type="http", url=""),
     )
 
-    with pytest.raises(ComputerUnreachable, match="url is required"):
+    with pytest.raises(ComputerUnreachableError, match="url is required"):
         asyncio.run(target.check())

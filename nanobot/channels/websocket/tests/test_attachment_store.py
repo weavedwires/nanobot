@@ -6,9 +6,9 @@ import pytest
 
 from nanobot.channels.websocket.attachment_policy import (
     AttachmentIngressLimits,
+    upload_mime,
     validate_upload_batch,
     validate_upload_size,
-    upload_mime,
 )
 from nanobot.channels.websocket.attachment_store import AttachmentStore, AttachmentUploadError
 from nanobot.utils.media_decode import save_base64_data_url

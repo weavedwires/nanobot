@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 import pytest
 
-from nanobot.computer.client import ComputerUnreachable
+from nanobot.computer.client import ComputerUnreachableError
 from nanobot.computer.registry import ComputerRegistry
 from nanobot.computer.state import LOCAL
 from nanobot.config.schema import ToolsConfig
@@ -53,7 +52,7 @@ def test_registry_builds_targets_with_the_connection_from_config() -> None:
 def test_require_reachable_rejects_unknown_machines() -> None:
     registry = _registry()
 
-    with pytest.raises(ComputerUnreachable, match="unknown computer"):
+    with pytest.raises(ComputerUnreachableError, match="unknown computer"):
         asyncio.run(registry.require_reachable("ghost"))
 
 

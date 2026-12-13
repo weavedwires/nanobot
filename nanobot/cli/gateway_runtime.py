@@ -451,6 +451,7 @@ def _run_claimed_gateway(
     from nanobot.agent.turn_delivery import TurnDeliveryFactory
     from nanobot.bus.queue import MessageBus
     from nanobot.channels.manager import ChannelManager
+    from nanobot.channels.websocket.runtime import WebSocketConfig
     from nanobot.config.watcher import watch_config_file
     from nanobot.cron.bound_runner import run_bound_cron_job
     from nanobot.cron.service import CronJobSkippedError, CronService
@@ -473,9 +474,8 @@ def _run_claimed_gateway(
     )
     from nanobot.triggers.local_runner import run_local_trigger_queue
     from nanobot.triggers.local_store import LocalTriggerStore
-    from nanobot.webui.recovery import RecoveryCoordinator
-    from nanobot.channels.websocket.runtime import WebSocketConfig
     from nanobot.webui.gateway_services import build_site_preview
+    from nanobot.webui.recovery import RecoveryCoordinator
 
     webui_url = _webui_browser_url(config)
     gateway_host_for_browser = _host_for_local_browser(config.gateway.host)

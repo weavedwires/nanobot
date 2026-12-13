@@ -129,11 +129,21 @@ async def _stdin_to(writer: asyncio.StreamWriter) -> None:
         await writer.drain()
 
 
+def _require_unix_sockets() -> None:
+    if not hasattr(asyncio, "start_unix_server"):
+        raise RuntimeError(
+            "the ssh bridge needs unix sockets, which this platform does not have: "
+            "use the http or https transport here instead"
+        )
+
+
 def run_bridge(socket_path: str | Path | None = None) -> None:
     """Listen side: expose this ssh session's bytes on the bridge socket."""
+    _require_unix_sockets()
     asyncio.run(_serve_bridge(Path(socket_path).expanduser() if socket_path else default_socket_path()))
 
 
 def run_attach(socket_path: str | Path | None = None) -> None:
     """Bot side: turn the bridge socket into the stdio transport of the MCP client."""
+    _require_unix_sockets()
     asyncio.run(_attach(Path(socket_path).expanduser() if socket_path else default_socket_path()))

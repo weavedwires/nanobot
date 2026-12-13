@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from nanobot.computer.client import ComputerUnreachable, RemoteComputer
+from nanobot.computer.client import ComputerUnreachableError, RemoteComputer
 
 
 @dataclass
@@ -75,7 +75,7 @@ class ReachabilityWatcher:
                 entry.next_check = now + entry.interval
                 try:
                     await entry.computer.check()
-                except ComputerUnreachable:
+                except ComputerUnreachableError:
                     continue
                 except Exception:  # noqa: BLE001 - a watcher must never take the loop down
                     continue

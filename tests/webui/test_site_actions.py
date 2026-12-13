@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
 from nanobot.webui.inbound_commands import WebUICommandRouter
 from nanobot.webui.site_preview import SitePreviewServer, SitePreviewSettings
 

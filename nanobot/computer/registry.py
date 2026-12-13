@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from nanobot.computer.client import ComputerUnreachable, RemoteComputer
+from nanobot.computer.client import ComputerUnreachableError, RemoteComputer
 from nanobot.computer.state import LOCAL
 from nanobot.config.schema import ToolsConfig
 
@@ -36,6 +36,6 @@ class ComputerRegistry:
     async def require_reachable(self, name: str) -> RemoteComputer:
         target = self._targets.get(name)
         if target is None:
-            raise ComputerUnreachable(f"unknown computer: {name} (known: {', '.join(self.names())})")
+            raise ComputerUnreachableError(f"unknown computer: {name} (known: {', '.join(self.names())})")
         await target.check()
         return target

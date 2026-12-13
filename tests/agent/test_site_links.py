@@ -19,7 +19,7 @@ URL = "https://s.d.agent.wwire.su/?t=abc_DEF-123"
     f"site:{URL}.",
     f"site:{URL});",
     f"site:<{URL}>",
-    f"site://s.d.agent.wwire.su/?t=abc_DEF-123",
+    "site://s.d.agent.wwire.su/?t=abc_DEF-123",
 ])
 def test_site_entries_survive_any_wrapping(entry):
     assert parse_site_media(entry) == URL

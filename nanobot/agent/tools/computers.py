@@ -8,7 +8,7 @@ from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
 from nanobot.agent.tools.context import ToolContext, current_request_context
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.computer import state
-from nanobot.computer.client import ComputerUnreachable
+from nanobot.computer.client import ComputerUnreachableError
 from nanobot.computer.registry import ComputerRegistry
 from nanobot.computer.state import LOCAL
 from nanobot.computer.watch import ReachabilityWatcher
@@ -93,7 +93,7 @@ class ChangeComputerTool(Tool):
             return ToolResult(f"computer: {LOCAL}")
         try:
             await self._registry.require_reachable(wanted)
-        except ComputerUnreachable as exc:
+        except ComputerUnreachableError as exc:
             return ToolResult.error(
                 f"cannot switch to {wanted}: {exc}. Current computer is "
                 f"{state.active(session_key)}; do not retry blindly, tell the user it is offline."
@@ -147,7 +147,7 @@ class ComputerRoutedTool(Tool):
             return await self._local.execute(**kwargs)
         try:
             return ToolResult(await target.call(self.name, kwargs))
-        except ComputerUnreachable as exc:
+        except ComputerUnreachableError as exc:
             state.clear(session_key)
             if self._watcher is not None and ctx is not None:
                 self._watcher.watch(

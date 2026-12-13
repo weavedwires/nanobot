@@ -8,9 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from nanobot.computer.client import ComputerUnreachable, RemoteComputer
+from nanobot.computer.client import ComputerUnreachableError, RemoteComputer
 from nanobot.computer.config import init_config
 from nanobot.config.schema import ComputerConnectionConfig
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the fake ssh helper is a shell script"
+)
 
 
 def _fake_ssh(bin_dir: Path) -> Path:
@@ -110,7 +114,7 @@ def test_ssh_transport_fails_when_the_remote_command_dies(tmp_path: Path, monkey
         ),
     )
 
-    with pytest.raises(ComputerUnreachable):
+    with pytest.raises(ComputerUnreachableError):
         asyncio.run(target.check())
 
 
@@ -119,5 +123,5 @@ def test_ssh_transport_rejects_a_broken_configuration() -> None:
         name="box", connection=ComputerConnectionConfig(type="ssh", mode="connect"),
     )
 
-    with pytest.raises(ComputerUnreachable, match="host is required"):
+    with pytest.raises(ComputerUnreachableError, match="host is required"):
         asyncio.run(target.check())

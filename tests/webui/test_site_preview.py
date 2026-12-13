@@ -98,10 +98,10 @@ def test_close_drops_the_token(tmp_path):
     token = url.rsplit("nanobot_token=", 1)[1]
     server.close()
     assert server.url() == ""
-    assert server.authorized(_fake_request(query=token)) is False
+    assert server.authorized(FakeRequest(query=token)) is False
 
 
-class _fake_request:
+class FakeRequest:
     def __init__(self, query: str = "", cookie: str = "") -> None:
         self.query = {"nanobot_token": query} if query else {}
         self.cookies = {"nanobot_token": cookie} if cookie else {}
@@ -220,8 +220,9 @@ def site_preview_parse(value):
 
 
 def _request(url):
-    import yarl
     from unittest.mock import MagicMock
+
+    import yarl
     request = MagicMock()
     parsed = yarl.URL(url)
     request.path = parsed.path or "/"

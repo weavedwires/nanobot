@@ -4,7 +4,6 @@ import asyncio
 from pathlib import Path
 
 import pytest
-
 from mcp import types
 
 from nanobot.computer.config import init_config, load_config

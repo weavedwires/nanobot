@@ -245,7 +245,8 @@ def uninstall(
     name: str = typer.Option("nanobot-computer", "--name", help="systemd user unit name"),
 ) -> None:
     """Stop and remove the systemd user service."""
-    from nanobot.computer.service import ServiceError, uninstall as remove
+    from nanobot.computer.service import ServiceError
+    from nanobot.computer.service import uninstall as remove
 
     try:
         target = remove(name=name)
@@ -260,7 +261,8 @@ def control(
     name: str = typer.Option("nanobot-computer", "--name", help="systemd user unit name"),
 ) -> None:
     """Start, stop, restart or inspect the service."""
-    from nanobot.computer.service import ServiceError, control as run_control
+    from nanobot.computer.service import ServiceError
+    from nanobot.computer.service import control as run_control
 
     try:
         typer.echo(run_control(action, name=name))
