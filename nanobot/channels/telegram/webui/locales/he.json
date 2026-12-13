@@ -86,6 +86,27 @@
       },
       "webhookMaxConnections": {
         "label": "מגבלת החיבורים של ה־Webhook"
+      },
+      "showReasoning": {
+        "label": "הצג הסקה",
+        "choices": {
+          "true": "פעיל",
+          "false": "כבוי"
+        }
+      },
+      "sendToolHints": {
+        "label": "רמזי כלים",
+        "choices": {
+          "true": "פעיל",
+          "false": "כבוי"
+        }
+      },
+      "toolHintMaxLength": {
+        "label": "מגבלת רמז (תווים)"
+      },
+      "miniAppOrigin": {
+        "label": "מקור המיני-אפ",
+        "placeholder": "https://example.com"
       }
     }
   }

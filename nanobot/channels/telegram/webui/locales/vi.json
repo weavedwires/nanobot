@@ -86,6 +86,27 @@
       },
       "webhookMaxConnections": {
         "label": "Giới hạn kết nối Webhook"
+      },
+      "showReasoning": {
+        "label": "Hiển thị suy luận",
+        "choices": {
+          "true": "Bật",
+          "false": "Tắt"
+        }
+      },
+      "sendToolHints": {
+        "label": "Gợi ý công cụ",
+        "choices": {
+          "true": "Bật",
+          "false": "Tắt"
+        }
+      },
+      "toolHintMaxLength": {
+        "label": "Giới hạn gợi ý (ký tự)"
+      },
+      "miniAppOrigin": {
+        "label": "Nguồn Mini App",
+        "placeholder": "https://example.com"
       }
     }
   }

@@ -462,17 +462,12 @@ class _StreamBuf:
     inline_message_id: str | None = None
 
 
-class _GuestMessageHandler(BaseHandler[Update, ContextTypes.DEFAULT_TYPE]):
+class _GuestMessageHandler(BaseHandler[Update, ContextTypes.DEFAULT_TYPE, Any]):
     """Dispatch Bot API 10.0 ``guest_message`` updates only.
 
     ``MessageHandler`` cannot be used: guest updates carry no ``message`` field,
     so the filters would either drop them or double-handle normal messages.
     """
-
-    def __init__(
-        self, callback: Callable[[Update, ContextTypes.DEFAULT_TYPE], Awaitable[None]],
-    ) -> None:
-        super().__init__(callback)
 
     def check_update(self, update: object) -> bool:
         return isinstance(update, Update) and update.guest_message is not None

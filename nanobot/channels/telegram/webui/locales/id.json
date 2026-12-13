@@ -86,6 +86,27 @@
       },
       "webhookMaxConnections": {
         "label": "Batas koneksi Webhook"
+      },
+      "showReasoning": {
+        "label": "Tampilkan penalaran",
+        "choices": {
+          "true": "Aktif",
+          "false": "Nonaktif"
+        }
+      },
+      "sendToolHints": {
+        "label": "Petunjuk alat",
+        "choices": {
+          "true": "Aktif",
+          "false": "Nonaktif"
+        }
+      },
+      "toolHintMaxLength": {
+        "label": "Batas petunjuk (karakter)"
+      },
+      "miniAppOrigin": {
+        "label": "Asal Mini App",
+        "placeholder": "https://example.com"
       }
     }
   }

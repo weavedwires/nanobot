@@ -86,6 +86,27 @@
       },
       "webhookMaxConnections": {
         "label": "Limite de connexions Webhook"
+      },
+      "showReasoning": {
+        "label": "Afficher le raisonnement",
+        "choices": {
+          "true": "Oui",
+          "false": "Non"
+        }
+      },
+      "sendToolHints": {
+        "label": "Indices d'outils",
+        "choices": {
+          "true": "Oui",
+          "false": "Non"
+        }
+      },
+      "toolHintMaxLength": {
+        "label": "Limite d'indice (caractères)"
+      },
+      "miniAppOrigin": {
+        "label": "Origine de la Mini App",
+        "placeholder": "https://example.com"
       }
     }
   }

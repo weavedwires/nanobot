@@ -86,6 +86,27 @@
       },
       "webhookMaxConnections": {
         "label": "Webhook 연결 상한"
+      },
+      "showReasoning": {
+        "label": "추론 표시",
+        "choices": {
+          "true": "켜기",
+          "false": "끄기"
+        }
+      },
+      "sendToolHints": {
+        "label": "도구 힌트",
+        "choices": {
+          "true": "켜기",
+          "false": "끄기"
+        }
+      },
+      "toolHintMaxLength": {
+        "label": "힌트 제한(문자)"
+      },
+      "miniAppOrigin": {
+        "label": "미니 앱 오리진",
+        "placeholder": "https://example.com"
       }
     }
   }
