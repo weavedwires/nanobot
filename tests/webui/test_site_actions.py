@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from nanobot.webui.inbound_commands import WebUICommandRouter
 from nanobot.webui.site_preview import SitePreviewServer, SitePreviewSettings
 
@@ -10,6 +12,12 @@ class _Transport:
 
     async def webui_send_event(self, connection, event: str, **payload) -> None:
         self.events.append((event, payload))
+
+    async def webui_send_raw(self, connection, raw: str, *, label: str = "", on_sent=None) -> None:
+        payload = json.loads(raw)
+        self.events.append((payload.get("event", ""), payload))
+        if on_sent is not None:
+            on_sent()
 
 
 def _router(tmp_path, connection):

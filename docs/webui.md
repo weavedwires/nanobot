@@ -215,7 +215,7 @@ Start a message with `!` to run a Shell command directly in the topic's workspac
 
 Images appear as thumbnails above the draft. Hover over a thumbnail for its filename and size; use its top-right × to remove it before sending. Documents and videos keep their file cards, and attachment errors remain visible.
 
-Choose or drop MP4, WebM, or MOV videos into the composer (one per message, up to 20 MiB per upload). You can play them in WebUI; the Agent cannot directly analyze their contents yet.
+Choose or drop MP4, WebM, or MOV videos into the composer (one per message). You can play them in WebUI; the Agent cannot directly analyze their contents yet.
 
 To attach a file on the connected nanobot host, paste its path on its own. Quoted paths and spaces are supported; relative paths start from the topic's workspace. The topic's access permissions apply. Path references do not upload or copy the file and have no file-size or combined-size limit; attachment counts still apply. If attaching fails, the text stays in your draft.
 
@@ -232,6 +232,8 @@ During a response, desktop Enter appends input to one waiting message, preservin
 Automatic sending continues across topic switches and short reconnects while the page stays live. Reloading, reopening, leaving the page, or the browser freezing it restores waiting content for manual sending; choose **Send now** or edit and send it when ready.
 
 For image generation, configure an image provider first and then use the WebUI image mode from the composer. See [`image-generation.md`](./image-generation.md) for provider setup and output behavior.
+
+Only give trusted people access to this WebUI: channel history can include group messages. Channel chats use the gateway's workspace. Start a new channel conversation in the chat app. When you continue it in WebUI, the agent can update its WebUI title without changing the name in the chat app. WebUI cannot clear or delete the original conversation.
 
 ## Channels
 

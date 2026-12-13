@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Maximize2, Minimize2, SquareArrowOutUpRight } from "lucide-react";
+import { ExternalLink as SquareArrowOutUpRight, Maximize2, Minimize2 } from "@/icons";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";

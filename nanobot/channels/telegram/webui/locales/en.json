@@ -86,6 +86,27 @@
       },
       "webhookMaxConnections": {
         "label": "Webhook connection limit"
+      },
+      "showReasoning": {
+        "label": "Show reasoning",
+        "choices": {
+          "true": "On",
+          "false": "Off"
+        }
+      },
+      "sendToolHints": {
+        "label": "Tool hints",
+        "choices": {
+          "true": "On",
+          "false": "Off"
+        }
+      },
+      "toolHintMaxLength": {
+        "label": "Tool hint limit (characters)"
+      },
+      "miniAppOrigin": {
+        "label": "Mini App origin",
+        "placeholder": "https://example.com"
       }
     }
   }

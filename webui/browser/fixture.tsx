@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { initializeI18n, setAppLanguage } from "@/i18n";
 import { LOCALE_STORAGE_KEY, normalizeLocale } from "@/i18n/config";
+import { installFocusModality } from "@/lib/focus-modality";
 import "../src/globals.css";
+
+installFocusModality();
 
 const parameters = new URLSearchParams(location.search);
 const fixtureCase = parameters.get("case");
@@ -70,6 +73,13 @@ async function loadFixture() {
       const { MobileChatLayoutFixture } = await import("./mobile-chat-layout-fixture");
       return withClient(<MobileChatLayoutFixture parameters={parameters} />);
     }
+    case "long-user-message": {
+      const { LongUserMessageFixture } = await import("./long-user-message-fixture");
+      const { MessageEditingProvider } = await import("@/components/thread/MessageEditing");
+      return withClient(<MessageEditingProvider chatId="long-user-message-preview" enabled busy={false} historyVersion={1} refreshHistory={() => {}}>
+        <LongUserMessageFixture parameters={parameters} />
+      </MessageEditingProvider>);
+    }
     case "composer-action": {
       const { ComposerActionFixture, installMissingMicrophonePreview } = await import("./composer-action-fixture");
       if (parameters.get("voiceError") === "noDevice") installMissingMicrophonePreview();
@@ -107,13 +117,13 @@ async function loadFixture() {
       const { ActivityWheelFixture } = await import("./activity-wheel-fixture");
       return <ActivityWheelFixture />;
     }
+    case "trajectory-growth": {
+      const { TrajectoryGrowthFixture } = await import("./trajectory-growth-fixture");
+      return <TrajectoryGrowthFixture parameters={parameters} />;
+    }
     case "exec-session": {
       const { ExecSessionFixture } = await import("./exec-session-fixture");
       return <ExecSessionFixture />;
-    }
-    case "sidebar-activity": {
-      const { SidebarActivityFixture } = await import("./sidebar-activity-fixture");
-      return <SidebarActivityFixture />;
     }
     case "chat-failure": {
       const { ChatFailureFixture } = await import("./chat-failure-fixture");
@@ -194,16 +204,32 @@ async function loadFixture() {
       const { RailFixture } = await import("./rail-fixture");
       return withClient(<RailFixture />, ["webui.prompt-navigation.v1"]);
     }
+    case "settings-interactions": {
+      const { SettingsInteractionsFixture, installSettingsInteractionApi } = await import("./settings-interactions-fixture");
+      installSettingsInteractionApi(parameters);
+      return withClient(<SettingsInteractionsFixture parameters={parameters} />);
+    }
     case "settings-icon": {
       const [{ Button }, { SettingsIcon }] = await Promise.all([
         import("@/components/ui/button"),
-        import("@/components/icons/product-icons"),
+        import("@/icons"),
       ]);
       return <Button variant="icon" size="icon" aria-label="Settings"><SettingsIcon className="h-4 w-4" /></Button>;
     }
     case "session-messages": {
       const { SessionMessagesFixture } = await import("./history-fixture");
       return <SessionMessagesFixture />;
+    }
+    case "local-trigger": {
+      const { LocalTriggerFixture } = await import("./local-trigger-fixture");
+      return <LocalTriggerFixture />;
+    }
+    case "link-preview": {
+      const { LinkPreviewProvider } = await import("@/components/LinkPreview");
+      const { WebLink } = await import("@/components/WebLink");
+      return <LinkPreviewProvider token="fixture">
+        <WebLink href="https://example.org/notes" style={{ position: "fixed", left: 16, top: 208 }}>Release notes</WebLink>
+      </LinkPreviewProvider>;
     }
     case "history": {
       const { HistoryFixture } = await import("./history-fixture");
@@ -225,7 +251,7 @@ if (fixtureCase === "toast" && parameters.has("lang")) {
   if (previous === null) localStorage.removeItem(LOCALE_STORAGE_KEY);
   else localStorage.setItem(LOCALE_STORAGE_KEY, previous);
 }
-if ((["appearance", "session-transition", "tools-catalog"].includes(fixtureCase ?? "") || historyPreview) && parameters.has("lang")) {
+if ((["appearance", "chat-failure", "composer-action", "local-trigger", "long-user-message", "session-transition", "tools-catalog"].includes(fixtureCase ?? "") || historyPreview) && parameters.has("lang")) {
   await setAppLanguage(normalizeLocale(parameters.get("lang")));
 }
 createRoot(document.getElementById("root")!).render(<TooltipProvider>{fixture}</TooltipProvider>);

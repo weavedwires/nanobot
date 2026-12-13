@@ -9,7 +9,7 @@ from zipfile import BadZipFile, ZipFile
 from loguru import logger
 
 from nanobot.audio.native import is_native_audio_file
-from nanobot.utils.helpers import detect_image_mime, is_native_image_mime
+from nanobot.utils.helpers import detect_image_mime
 
 if TYPE_CHECKING:
     from pypdf import PdfReader
@@ -628,6 +628,7 @@ def _is_text_extension(ext: str) -> bool:
         ".csv",
         ".json",
         ".xml",
+        ".svg",
         ".html",
         ".htm",
         ".log",
@@ -659,7 +660,7 @@ def is_image_file(path: str) -> bool:
             mime = None
     if not mime:
         mime = mimetypes.guess_type(path)[0]
-    return is_native_image_mime(mime)
+    return bool(mime and mime.startswith("image/") and mime != "image/svg+xml")
 
 
 def _canonical_local_media_path(path: str) -> str:
@@ -684,12 +685,21 @@ def reference_non_image_attachments(
     """
     image_paths: list[str] = []
     attachment_refs: list[str] = []
+    counts = {"File": 0, "Video": 0}
+    has_references = "[File #" in content or "[Video #" in content
     for path in media:
         path = _canonical_local_media_path(path)
         if is_image_file(path):
             image_paths.append(path)
         else:
-            attachment_refs.append(f"[Attachment: {path}]")
+            reference = f"[Attachment: {path}]"
+            if has_references:
+                kind = "Video" if (mimetypes.guess_type(path)[0] or "").startswith("video/") else "File"
+                counts[kind] += 1
+                label = f"[{kind} #{counts[kind]}: {Path(path).name}]"
+                if label in content:
+                    reference += f" = {label}"
+            attachment_refs.append(reference)
     if attachment_refs:
         suffix = "\n".join(attachment_refs)
         content = f"{content}\n\n{suffix}" if content else suffix
@@ -711,6 +721,8 @@ def split_media_attachments(
     image_paths: list[str] = []
     audio_paths: list[str] = []
     attachment_refs: list[str] = []
+    counts = {"File": 0, "Video": 0}
+    has_references = "[File #" in content or "[Video #" in content
     for path in media:
         path = _canonical_local_media_path(path)
         if is_image_file(path):
@@ -718,7 +730,14 @@ def split_media_attachments(
         elif native_audio and is_native_audio_file(path):
             audio_paths.append(path)
         else:
-            attachment_refs.append(f"[Attachment: {path}]")
+            reference = f"[Attachment: {path}]"
+            if has_references:
+                kind = "Video" if (mimetypes.guess_type(path)[0] or "").startswith("video/") else "File"
+                counts[kind] += 1
+                label = f"[{kind} #{counts[kind]}: {Path(path).name}]"
+                if label in content:
+                    reference += f" = {label}"
+            attachment_refs.append(reference)
     if attachment_refs:
         suffix = "\n".join(attachment_refs)
         content = f"{content}\n\n{suffix}" if content else suffix

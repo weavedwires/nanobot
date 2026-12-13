@@ -13,7 +13,6 @@ from nanobot.agent.tools.apply_patch import ApplyPatchTool
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.context import RequestContext, ToolContext, request_context
 from nanobot.agent.tools.filesystem import (
-    EditFileTool,
     ListDirTool,
     ReadFileTool,
     WriteFileTool,
@@ -30,7 +29,6 @@ TOOL_CLASSES: tuple[type[Tool], ...] = (
     ExecTool,
     ReadFileTool,
     WriteFileTool,
-    EditFileTool,
     ApplyPatchTool,
     ListDirTool,
     GrepTool,
@@ -42,7 +40,6 @@ COMPUTER_TOOLS: frozenset[str] = frozenset(
         "exec",
         "read_file",
         "write_file",
-        "edit_file",
         "apply_patch",
         "list_dir",
         "grep",

@@ -31,16 +31,15 @@ def _voice(tmp_path: Path, name: str = "voice.ogg", payload: bytes = _OGG) -> Pa
 
 
 def _loop(tmp_path: Path):
-    from nanobot.agent.loop import AgentLoop
+    from agent.session_helpers import make_agent_loop
 
     provider = MagicMock(spec=LLMProvider)
     provider.get_default_model.return_value = "test-model"
     provider.provider_name = "test-provider"
     provider.chat_stream_with_retry = AsyncMock(return_value=LLMResponse(content="ok"))
-    loop = AgentLoop(
+    return make_agent_loop(
         bus=MessageBus(), provider=provider, workspace=tmp_path, model="test-model"
     )
-    return loop
 
 
 def _settings(

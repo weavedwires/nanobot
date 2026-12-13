@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from datetime import timezone as dt_timezone
 from pathlib import Path
@@ -10,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from agent.session_helpers import make_agent_loop
 from nanobot.agent.loop import AgentLoop, TurnContext, TurnKind
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
@@ -22,7 +24,7 @@ def _make_loop(tmp_path: Path, context_window_tokens: int = 200_000) -> AgentLoo
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
     provider.generation.max_tokens = 4096
-    return AgentLoop(
+    return make_agent_loop(
         bus=MessageBus(),
         provider=provider,
         workspace=tmp_path,
@@ -127,7 +129,7 @@ async def test_runner_checkpoint_keeps_current_user_as_replay_boundary(tmp_path:
     assert [message["role"] for message in sent_messages] == ["system", "user"]
     assert sent_messages[1]["content"].startswith("[Message Time: ")
     assert "new question\n\n" in sent_messages[1]["content"]
-    assert "File access:" in sent_messages[1]["content"]
+    assert f"Current project (JSON path): {json.dumps(str(tmp_path.resolve()), ensure_ascii=False)}" in sent_messages[1]["content"]
     assert any(message.get("content") == "long older turn" for message in session.messages)
 
 
@@ -198,4 +200,4 @@ def test_inbound_message_is_aware_utc() -> None:
     msg = InboundMessage(channel="cli", sender_id="user", chat_id="c", content="hi")
 
     assert msg.timestamp.tzinfo is not None
-    assert msg.timestamp.utcoffset() == dt_timezone.utc.utcoffset(None)
+    assert abs((datetime.now(dt_timezone.utc) - msg.timestamp).total_seconds()) < 5

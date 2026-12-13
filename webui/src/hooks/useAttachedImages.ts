@@ -55,7 +55,6 @@ type AttachmentCountError = Extract<AttachmentError, "too_many_attachments" | "t
 export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
 export const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
 export const MAX_TOTAL_ATTACHMENT_BYTES = 24 * 1024 * 1024;
-export const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 export const MAX_VIDEOS_PER_MESSAGE = 1;
 const VIDEO_MIME_BY_EXTENSION = new Map([
   [".mp4", "video/mp4"], [".webm", "video/webm"], [".mov", "video/quicktime"],
@@ -158,6 +157,19 @@ function uuid(): string {
     return (crypto as Crypto).randomUUID();
   }
   return `img-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function readyLocalAttachment(local: LocalAttachment): AttachedAttachment {
+  return {
+    id: uuid(), kind: local.kind, local, status: "ready", encodedBytes: local.size,
+    file: { name: local.name, size: local.size, type: local.mime },
+    ...(local.kind === "image" ? { previewUrl: local.url } : {}),
+  };
+}
+
+function releasePreview({ previewUrl }: AttachedAttachment): void {
+  if (!previewUrl?.startsWith("blob:")) return;
+  try { URL.revokeObjectURL(previewUrl); } catch { /* best effort on teardown */ }
 }
 
 function bufferToBase64(buf: ArrayBuffer): string {
@@ -361,11 +373,7 @@ export function useAttachedImages({
     if (!restoringDraft && (local.kind === "video" ? videos >= MAX_VIDEOS_PER_MESSAGE : current.length - videos >= maxAttachments)) {
       return local.kind === "video" ? "too_many_videos" : "too_many_attachments";
     }
-    const next: AttachedAttachment[] = [...current, {
-      id: uuid(), kind: local.kind, local, status: "ready", encodedBytes: local.size,
-      file: { name: local.name, size: local.size, type: local.mime },
-      ...(local.kind === "image" ? { previewUrl: local.url } : {}),
-    }];
+    const next = [...current, readyLocalAttachment(local)];
     imagesRef.current = next;
     setImages(next);
     return null;
@@ -376,14 +384,7 @@ export function useAttachedImages({
     setImages((prev) => {
       const idx = prev.findIndex((img) => img.id === id);
       if (idx === -1) return prev;
-      const target = prev[idx];
-      if (target.previewUrl) {
-        try {
-          URL.revokeObjectURL(target.previewUrl);
-        } catch {
-          // No-op: previewUrl revocation is best-effort.
-        }
-      }
+      releasePreview(prev[idx]);
       const next = [...prev.slice(0, idx), ...prev.slice(idx + 1)];
       imagesRef.current = next;
       const candidate = next[idx] ?? next[idx - 1];
@@ -393,32 +394,9 @@ export function useAttachedImages({
     return { nextFocusId };
   }, []);
 
-  const clear = useCallback(() => {
-    setImages((prev) => {
-      for (const img of prev) {
-        if (img.previewUrl) {
-          try {
-            URL.revokeObjectURL(img.previewUrl);
-          } catch {
-            // revoke is best-effort
-          }
-        }
-      }
-      imagesRef.current = [];
-      return [];
-    });
-  }, []);
-
   const restoreReadyImages = useCallback((restored: RestoredReadyAttachment[]) => {
     const toRestore = restored.flatMap((img): AttachedAttachment[] => {
-      if (img.local) {
-        const local = img.local;
-        return [{
-          id: uuid(), kind: local.kind, local, status: "ready", encodedBytes: local.size,
-          file: { name: local.name, size: local.size, type: local.mime },
-          ...(local.kind === "image" ? { previewUrl: local.url } : {}),
-        }];
-      }
+      if (img.local) return [readyLocalAttachment(img.local)];
       if (!img.dataUrl) return [];
       const file = dataUrlToFile(img.dataUrl, img.name);
       const kind = img.kind ?? kindFromDataUrl(img.dataUrl);
@@ -428,36 +406,14 @@ export function useAttachedImages({
       }];
     });
     setImages((prev) => {
-      for (const img of prev) {
-        if (img.previewUrl) {
-          try {
-            URL.revokeObjectURL(img.previewUrl);
-          } catch {
-            // revoke is best-effort
-          }
-        }
-      }
+      prev.forEach(releasePreview);
       imagesRef.current = toRestore;
       return toRestore;
     });
   }, []);
 
-  // Final safety net: revoke any outstanding blob URLs on unmount. Safe
-  // under StrictMode double-invoke because revoked blob URLs are only
-  // referenced from in-hook chip state, which is rebuilt on remount.
-  useEffect(() => {
-    return () => {
-      for (const img of imagesRef.current) {
-        if (img.previewUrl) {
-          try {
-            URL.revokeObjectURL(img.previewUrl);
-          } catch {
-            // best-effort cleanup on unmount
-          }
-        }
-      }
-    };
-  }, []);
+  const clear = useCallback(() => restoreReadyImages([]), [restoreReadyImages]);
+  useEffect(() => () => imagesRef.current.forEach(releasePreview), []);
 
   const encoding = images.some((img) => img.status === "encoding");
   const videos = images.filter((image) => image.kind === "video").length;

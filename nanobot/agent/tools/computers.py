@@ -18,7 +18,6 @@ COMPUTER_ROUTED_TOOLS: frozenset[str] = frozenset(
         "exec",
         "read_file",
         "write_file",
-        "edit_file",
         "apply_patch",
         "list_dir",
         "grep",
@@ -53,7 +52,7 @@ class ChangeComputerTool(Tool):
     def description(self) -> str:
         names = ", ".join(self._registry.names())
         return (
-            "Switch the machine that read_file, write_file, edit_file, apply_patch, list_dir, "
+            "Switch the machine that read_file, write_file, apply_patch, list_dir, "
             "grep, find_files and exec work on. The choice stays for this conversation until you "
             "change it again, and it is reset to local when the conversation is reset or compacted. "
             f"Reachability is checked before switching. Known machines: {names}."
@@ -76,7 +75,7 @@ class ChangeComputerTool(Tool):
         session_key = getattr(request, "session_key", None)
         active = state.active(session_key)
         details = (
-            "All file and shell tools (read_file, write_file, edit_file, apply_patch, list_dir, "
+            "All file and shell tools (read_file, write_file, apply_patch, list_dir, "
             "grep, find_files, exec) run on the current computer, not necessarily on this host. "
             "Saying 'this machine' or 'the server' means the current computer."
         )

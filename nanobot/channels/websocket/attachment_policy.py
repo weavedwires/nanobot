@@ -40,6 +40,10 @@ def is_video_mime(value: str | None) -> bool:
     return upload_mime(value).startswith("video/")
 
 
+def is_image_mime(value: str | None) -> bool:
+    return upload_mime(value).startswith("image/")
+
+
 def validate_attachment_batch(
     mimes: list[str], *, limits: AttachmentIngressLimits,
 ) -> None:
