@@ -186,9 +186,7 @@ ignore = ["E501"]
 
 [tool.basedpyright]
 include = ["nanobot"]
-# Channels are optional plug-ins with their own dependencies: they get installed and
-# checked on their own step, and their third-party types are not part of the core gate.
-exclude = ["**/tests", "nanobot/channels"]
+exclude = ["**/tests"]
 typeCheckingMode = "strict"
 pythonVersion = "3.11"
 
