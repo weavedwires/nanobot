@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -29,11 +30,12 @@ def test_list_tools_uses_the_agent_schemas(tmp_path: Path) -> None:
 
 def test_call_tool_runs_on_this_machine(tmp_path: Path) -> None:
     server = _server(tmp_path)
+    command = "cd" if os.name == "nt" else "pwd"
 
     handler = server.request_handlers[types.CallToolRequest]
     request = types.CallToolRequest(
         method="tools/call",
-        params=types.CallToolRequestParams(name="exec", arguments={"command": "pwd"}),
+        params=types.CallToolRequestParams(name="exec", arguments={"command": command}),
     )
     result = asyncio.run(handler(request))
 
