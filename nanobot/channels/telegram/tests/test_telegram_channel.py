@@ -1877,7 +1877,7 @@ async def test_structured_tool_start_sends_quote_in_topic() -> None:
     )
     channel = TelegramChannel(config, MessageBus())
     app = _install_ready_app(channel)
-    channel.tool_hint_max_length = 20
+    channel.config.tool_hint_max_length = 20
     msg = outbound_message_for_event(
         channel="telegram",
         chat_id="123",
@@ -3568,3 +3568,133 @@ async def test_silent_rich_message_carries_disable_notification() -> None:
 
     assert payloads[0]["method"] == "sendRichMessage"
     assert payloads[0]["disable_notification"] is True
+
+
+@pytest.mark.asyncio
+async def test_tool_hint_keeps_the_whole_command() -> None:
+    """A long command is a command, not a caption: no abbreviation by default."""
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"], rich_messages=False),
+        MessageBus(),
+    )
+    app = _install_ready_app(channel)
+    command = "grep -rn 'workdir/' ~/.config/systemd/user/ | sort | uniq -c | head -50"
+
+    await channel.send(
+        outbound_message_for_event(
+            channel="telegram",
+            chat_id="123",
+            event=ProgressEvent(
+                tool_hint=True,
+                tool_events=[{
+                    "phase": "start",
+                    "call_id": "call-1",
+                    "name": "exec",
+                    "arguments": {"command": command},
+                }],
+            ),
+        )
+    )
+
+    sent = app.bot.sent_messages[0]["text"]
+    assert command in sent
+
+
+@pytest.mark.asyncio
+async def test_tool_hint_length_flag_shortens_the_command() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(
+            enabled=True,
+            token="123:abc",
+            allow_from=["*"],
+            rich_messages=False,
+            tool_hint_max_length=12,
+        ),
+        MessageBus(),
+    )
+    app = _install_ready_app(channel)
+    command = "grep -rn 'workdir/' ~/.config/systemd/user/ | sort | uniq -c | head -50"
+
+    await channel.send(
+        outbound_message_for_event(
+            channel="telegram",
+            chat_id="123",
+            event=ProgressEvent(
+                tool_hint=True,
+                tool_events=[{
+                    "phase": "start",
+                    "call_id": "call-1",
+                    "name": "exec",
+                    "arguments": {"command": command},
+                }],
+            ),
+        )
+    )
+
+    sent = app.bot.sent_messages[0]["text"]
+    assert command not in sent
+    assert "…" in sent
+
+
+@pytest.mark.asyncio
+async def test_send_tool_hints_flag_drops_command_messages() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(
+            enabled=True,
+            token="123:abc",
+            allow_from=["*"],
+            rich_messages=False,
+            send_tool_hints=False,
+        ),
+        MessageBus(),
+    )
+    app = _install_ready_app(channel)
+
+    await channel.send(
+        outbound_message_for_event(
+            channel="telegram",
+            chat_id="123",
+            event=ProgressEvent(
+                tool_hint=True,
+                tool_events=[{
+                    "phase": "start",
+                    "call_id": "call-1",
+                    "name": "exec",
+                    "arguments": {"command": "ls"},
+                }],
+            ),
+        )
+    )
+
+    assert app.bot.sent_messages == []
+
+
+@pytest.mark.asyncio
+async def test_show_reasoning_flag_controls_reasoning_messages() -> None:
+    quiet = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"], rich_messages=False),
+        MessageBus(),
+    )
+    quiet_app = _install_ready_app(quiet)
+    await quiet.send_reasoning_delta("123", "думаю", {}, stream_id="s1")
+    await quiet.send_reasoning_end("123", {}, stream_id="s1")
+    assert quiet_app.bot.sent_messages == []
+
+    loud = TelegramChannel(
+        TelegramConfig(
+            enabled=True,
+            token="123:abc",
+            allow_from=["*"],
+            rich_messages=False,
+            show_reasoning=True,
+        ),
+        MessageBus(),
+    )
+    app = _install_ready_app(loud)
+    await loud.send_reasoning_delta("123", "думаю вслух", {}, stream_id="s1")
+    await loud.send_reasoning_end("123", {}, stream_id="s1")
+
+    sent = app.bot.sent_messages[0]
+    assert sent["text"].startswith("<blockquote expandable>")
+    assert "думаю вслух" in sent["text"]
+    assert sent["disable_notification"] is True

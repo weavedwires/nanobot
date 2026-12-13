@@ -6,7 +6,7 @@ import time
 import unicodedata
 from collections.abc import Iterable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, TypeAlias, TypeVar, cast
@@ -50,9 +50,11 @@ from nanobot.config.network import NetworkConfig
 from nanobot.config.paths import get_media_dir
 from nanobot.config_base import Base
 from nanobot.events import ContextCompactionEvent
+from nanobot.providers.base import ToolCallRequest
 from nanobot.security.network import validate_url_target
 from nanobot.utils.helpers import split_message
 from nanobot.utils.logging_bridge import redirect_lib_logging
+from nanobot.utils.tool_hints import format_tool_hints
 
 TELEGRAM_MAX_MESSAGE_LEN = 4000  # Telegram message character limit
 # Telegram's actual API limit is 4096; we split raw markdown at 4000 as a
@@ -68,6 +70,8 @@ TELEGRAM_REPLY_CONTEXT_MAX_LEN = TELEGRAM_MAX_MESSAGE_LEN
 TELEGRAM_RICH_DRAFT_MIN_INTERVAL = 0.75  # 40 draft updates per 30 seconds per chat
 # Bound for in-flight compaction notices in case a terminal phase never arrives.
 COMPACTION_NOTICES_MAX = 64
+# A tool hint has no natural ceiling: a whole command must fit in one message.
+UNLIMITED_HINT_LENGTH = 100_000
 
 # python-telegram-bot exposes a six-parameter Application generic. Nanobot
 # doesn't customize its context/data/job-queue types, so keep that SDK boundary
@@ -513,6 +517,12 @@ class TelegramConfig(Base):
     chat_history_limit: int = 1000
     # Opt in to Bot API 10.1 sendRichMessage for richer markdown rendering.
     rich_messages: bool = False
+    # Send model reasoning as one quiet expandable blockquote per segment.
+    show_reasoning: bool = False
+    # Send tool call hints ("$ ls -la …", "read x").
+    send_tool_hints: bool = True
+    # Hint length; 0 keeps the whole command instead of abbreviating it.
+    tool_hint_max_length: int = 0
     stream_edit_interval: float = Field(default=_STREAM_EDIT_INTERVAL_DEFAULT, ge=0.1)
     webhook_url: str = ""
     webhook_listen_host: str = "127.0.0.1"
@@ -674,6 +684,7 @@ class TelegramChannel(BaseChannel):
         self._bot_user_id: int | None = None
         self._bot_username: str | None = None
         self._stream_bufs: dict[str, _StreamBuf] = {}
+        self._reasoning_bufs: dict[tuple[str, str | None], _StreamBuf] = {}
         self._compaction_notices: dict[tuple[str, str], int] = {}
         self._inbound_buffers: dict[str, list[_QueuedTelegramUpdate]] = {}
         self._inbound_workers: dict[str, asyncio.Task[None]] = {}
@@ -1184,6 +1195,31 @@ class TelegramChannel(BaseChannel):
         """
         return event is not None
 
+    def _hint_max_length(self) -> int:
+        """Length the channel renders a tool hint at; 0 keeps the command whole."""
+        limit = self.config.tool_hint_max_length
+        return UNLIMITED_HINT_LENGTH if limit <= 0 else limit
+
+    def _render_tool_hint(self, event: ProgressEvent, fallback: str) -> str:
+        """Re-render a tool hint at this channel's length.
+
+        ``ProgressEvent.content`` is already shortened by the global
+        ``agents.defaults.toolHintMaxLength``, but ``tool_events`` still carry
+        full name and arguments, so the hint can be rebuilt untruncated.
+        """
+        calls = [
+            ToolCallRequest(
+                id=str(payload.get("call_id") or ""),
+                name=str(payload.get("name") or ""),
+                arguments=payload.get("arguments"),
+            )
+            for payload in (event.tool_events or [])
+            if payload.get("phase", "start") == "start" and payload.get("name")
+        ]
+        if not calls:
+            return fallback
+        return format_tool_hints(calls, max_length=self._hint_max_length()) or fallback
+
     def should_retry_send_error(self, error: Exception) -> bool:
         # Per-part API retries belong to this adapter. Whole-message replay is safe
         # only before submission; otherwise it may duplicate a successful prefix.
@@ -1201,6 +1237,13 @@ class TelegramChannel(BaseChannel):
 
         progress_event = msg.event if isinstance(msg.event, ProgressEvent) else None
         silent = self._is_silent_progress(progress_event)
+        if progress_event is not None:
+            if progress_event.reasoning or progress_event.reasoning_delta or progress_event.reasoning_end:
+                return
+            if progress_event.tool_hint:
+                if not self.config.send_tool_hints:
+                    return
+                msg = replace(msg, content=self._render_tool_hint(progress_event, msg.content))
 
         guest_open = self._guest_pending(msg.chat_id) is not None
         if guest_open:
@@ -1347,6 +1390,83 @@ class TelegramChannel(BaseChannel):
                 if sent_id is not None:
                     last_message_id = sent_id
             self._record_outgoing(msg.chat_id, last_message_id, text, msg.metadata)
+
+    async def send_reasoning_delta(
+        self,
+        chat_id: str,
+        delta: str,
+        metadata: dict[str, Any] | None = None,
+        *,
+        stream_id: str | None = None,
+    ) -> None:
+        """Show thinking as one quiet expandable blockquote, edited in place."""
+        if not self.config.show_reasoning or not delta:
+            return
+        app = await self._wait_for_app()
+        if app is None:
+            return
+        key = (chat_id, stream_id)
+        buf = self._reasoning_bufs.get(key)
+        if buf is None:
+            buf = _StreamBuf(stream_id=stream_id)
+            self._reasoning_bufs[key] = buf
+        buf.text += delta
+        now = time.monotonic()
+        if buf.message_id is None or now - buf.last_edit >= self.config.stream_edit_interval:
+            await self._flush_reasoning(chat_id, buf, metadata)
+
+    async def send_reasoning_end(
+        self,
+        chat_id: str,
+        metadata: dict[str, Any] | None = None,
+        *,
+        stream_id: str | None = None,
+    ) -> None:
+        """Flush the last reasoning chunk and stop editing that message."""
+        buf = self._reasoning_bufs.pop((chat_id, stream_id), None)
+        if buf is None or not self.config.show_reasoning:
+            return
+        await self._flush_reasoning(chat_id, buf, metadata)
+
+    async def _flush_reasoning(
+        self,
+        chat_id: str,
+        buf: _StreamBuf,
+        metadata: dict[str, Any] | None,
+    ) -> None:
+        app = self._require_app()
+        text = buf.text.strip()
+        if not text:
+            return
+        if len(text) > TELEGRAM_MAX_MESSAGE_LEN:
+            text = text[: TELEGRAM_MAX_MESSAGE_LEN - 1].rstrip() + "…"
+        thread_kwargs: dict[str, int] = {}
+        if message_thread_id := (metadata or {}).get("message_thread_id"):
+            thread_kwargs["message_thread_id"] = message_thread_id
+        buf.last_edit = time.monotonic()
+        if buf.message_id is None:
+            sent = await self._call_with_retry(
+                app.bot.send_message,
+                chat_id=int(chat_id),
+                text=_tool_hint_to_telegram_blockquote(text),
+                parse_mode="HTML",
+                disable_notification=True,
+                **thread_kwargs,
+            )
+            buf.message_id = getattr(sent, "message_id", None)
+            return
+        try:
+            await self._call_with_retry(
+                app.bot.edit_message_text,
+                chat_id=int(chat_id),
+                message_id=buf.message_id,
+                text=_tool_hint_to_telegram_blockquote(text),
+                parse_mode="HTML",
+            )
+        except Exception as exc:
+            if self._is_not_modified_error(exc):
+                return
+            self.logger.debug("Reasoning edit failed: {}", exc)
 
     async def _call_with_retry(
         self,
