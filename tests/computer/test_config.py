@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,8 @@ def test_init_writes_json_with_token_and_private_mode(tmp_path: Path) -> None:
     assert payload["workspace"] == str(tmp_path)
     assert payload["connection"]["type"] == "http"
     assert payload["connection"]["port"] == DEFAULT_PORT
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_init_refuses_to_overwrite_without_force(tmp_path: Path) -> None:

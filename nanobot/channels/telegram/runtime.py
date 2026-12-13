@@ -1201,8 +1201,8 @@ class TelegramChannel(BaseChannel):
         return event is not None
 
     def _hint_max_length(self) -> int:
-        """Length the channel renders a tool hint at; 0 keeps the command whole."""
-        limit = self.config.tool_hint_max_length
+        """Length the channel renders a tool hint at; the agent default applies when unset."""
+        limit = self.config.tool_hint_max_length or self.tool_hint_max_length
         return UNLIMITED_HINT_LENGTH if limit <= 0 else limit
 
     def _render_tool_hint(self, event: ProgressEvent, fallback: str) -> str:

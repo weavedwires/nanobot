@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "Asal Mini App",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "Mode tamu",
+        "choices": {
+          "true": "Aktif",
+          "false": "Nonaktif"
+        }
+      },
+      "guestStreaming": {
+        "label": "Streaming tamu",
+        "choices": {
+          "true": "Aktif",
+          "false": "Nonaktif"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "Batas riwayat"
       }
     }
   }

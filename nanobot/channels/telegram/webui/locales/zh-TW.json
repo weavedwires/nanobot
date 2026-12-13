@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "小程式來源",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "訪客模式",
+        "choices": {
+          "true": "開",
+          "false": "關"
+        }
+      },
+      "guestStreaming": {
+        "label": "訪客串流輸出",
+        "choices": {
+          "true": "開",
+          "false": "關"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "聊天記錄上限"
       }
     }
   }

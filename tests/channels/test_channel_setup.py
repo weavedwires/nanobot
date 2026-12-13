@@ -35,6 +35,7 @@ EXPECTED_CHANNELS = {
 }
 
 INTERNAL_CHANNEL_FIELDS = {
+    "telegram": {"historyDb"},
     "feishu": {"instanceId", "identityKey"},
     "signal": {"allowFrom"},
     "weixin": {"token"},
@@ -58,6 +59,12 @@ INTERNAL_CHANNEL_FIELDS = {
         "trustedProxyAuth",
         "unixSocketPath",
         "websocketRequiresToken",
+        # Site preview relay: configured like the WebUI port, never edited per field.
+        "sitePreview.host",
+        "sitePreview.port",
+        "sitePreview.publicOrigin",
+        "sitePreview.secureCookies",
+        "sitePreview.frameAncestors",
     },
 }
 

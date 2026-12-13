@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "Nguồn Mini App",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "Chế độ khách",
+        "choices": {
+          "true": "Bật",
+          "false": "Tắt"
+        }
+      },
+      "guestStreaming": {
+        "label": "Truyền phát cho khách",
+        "choices": {
+          "true": "Bật",
+          "false": "Tắt"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "Giới hạn lịch sử"
       }
     }
   }

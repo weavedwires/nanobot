@@ -2636,11 +2636,12 @@ async def test_silent_rich_message_carries_disable_notification() -> None:
 
 @pytest.mark.asyncio
 async def test_tool_hint_keeps_the_whole_command() -> None:
-    """A long command is a command, not a caption: no abbreviation by default."""
+    """A limit the command fits into leaves it whole."""
     channel = TelegramChannel(
         TelegramConfig(enabled=True, token="123:abc", allow_from=["*"], rich_messages=False),
         MessageBus(),
     )
+    channel.bind_settings(SettingsStore.from_defaults(AgentDefaults(tool_hint_max_length=200)))
     app = _install_ready_app(channel)
     command = "grep -rn 'workdir/' ~/.config/systemd/user/ | sort | uniq -c | head -50"
 

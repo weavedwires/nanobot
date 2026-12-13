@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from urllib.parse import parse_qsl, urlsplit
 
 import aiohttp
@@ -68,7 +69,8 @@ def test_state_survives_a_restart(tmp_path):
     assert second.target == "http://127.0.0.1:4317"
     assert second.url() == url
     assert json.loads((tmp_path / "state.json").read_text())["token"]
-    assert (tmp_path / "state.json").stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert (tmp_path / "state.json").stat().st_mode & 0o777 == 0o600
 
 
 def test_open_keeps_the_page_and_the_sites_own_token(tmp_path):

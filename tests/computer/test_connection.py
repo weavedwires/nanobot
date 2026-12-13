@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from nanobot.computer.client import RemoteComputer
 from nanobot.computer.config import init_config, load_config
@@ -92,7 +93,7 @@ def test_ssh_connection_runs_mcp_over_ssh_stdio() -> None:
 
     assert target.validate() is None
     command = target.ssh_command()
-    assert command[0].endswith("ssh")
+    assert Path(command[0]).name.lower().startswith("ssh")
     assert "danya@box" in command
     assert command[command.index("-p") + 1] == "2222"
 

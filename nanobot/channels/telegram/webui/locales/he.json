@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "מקור המיני-אפ",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "מצב אורח",
+        "choices": {
+          "true": "פעיל",
+          "false": "כבוי"
+        }
+      },
+      "guestStreaming": {
+        "label": "שידור במצב אורח",
+        "choices": {
+          "true": "פעיל",
+          "false": "כבוי"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "מגבלת היסטוריית צ'אט"
       }
     }
   }

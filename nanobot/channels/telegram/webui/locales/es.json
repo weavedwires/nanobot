@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "Origen de la Mini App",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "Modo invitado",
+        "choices": {
+          "true": "Sí",
+          "false": "No"
+        }
+      },
+      "guestStreaming": {
+        "label": "Transmisión en modo invitado",
+        "choices": {
+          "true": "Sí",
+          "false": "No"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "Límite del historial"
       }
     }
   }

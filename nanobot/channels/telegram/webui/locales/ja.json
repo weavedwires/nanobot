@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "ミニアプリのオリジン",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "ゲストモード",
+        "choices": {
+          "true": "オン",
+          "false": "オフ"
+        }
+      },
+      "guestStreaming": {
+        "label": "ゲスト配信",
+        "choices": {
+          "true": "オン",
+          "false": "オフ"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "履歴の上限"
       }
     }
   }

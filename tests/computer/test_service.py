@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from nanobot.computer import service
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="systemd units are Linux-only")
 
 
 def test_render_unit_points_at_the_config_and_interpreter(tmp_path: Path) -> None:

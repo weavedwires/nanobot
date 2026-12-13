@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "미니 앱 오리진",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "게스트 모드",
+        "choices": {
+          "true": "켜기",
+          "false": "끄기"
+        }
+      },
+      "guestStreaming": {
+        "label": "게스트 스트리밍",
+        "choices": {
+          "true": "켜기",
+          "false": "끄기"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "기록 한도"
       }
     }
   }

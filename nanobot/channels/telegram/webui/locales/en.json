@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "Mini App origin",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "Guest mode",
+        "choices": {
+          "true": "On",
+          "false": "Off"
+        }
+      },
+      "guestStreaming": {
+        "label": "Guest streaming",
+        "choices": {
+          "true": "On",
+          "false": "Off"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "Chat history limit"
       }
     }
   }

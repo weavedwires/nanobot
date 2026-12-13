@@ -107,6 +107,23 @@
       "miniAppOrigin": {
         "label": "Origin Mini App",
         "placeholder": "https://example.com"
+      },
+      "guestMode": {
+        "label": "Гостевой режим",
+        "choices": {
+          "true": "Вкл",
+          "false": "Выкл"
+        }
+      },
+      "guestStreaming": {
+        "label": "Поток в гостевом режиме",
+        "choices": {
+          "true": "Вкл",
+          "false": "Выкл"
+        }
+      },
+      "chatHistoryLimit": {
+        "label": "Лимит истории чата"
       }
     }
   }
