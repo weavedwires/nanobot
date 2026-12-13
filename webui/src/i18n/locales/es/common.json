@@ -1067,7 +1067,8 @@
       "maxTokens": "Máx. tokens de salida",
       "temperature": "Temperatura",
       "imageInput": "Entrada de imágenes",
-      "imageInputHelp": "Al desactivarla, las solicitudes con imágenes omiten este preajuste.",
+      "imageInputHelp": "Actívala solo si el modelo admite imágenes. Al desactivarla, las solicitudes con imágenes omiten este preajuste.",
+      "viewPreset": "Ver preajuste",
       "reasoningEffort": "Esfuerzo de razonamiento",
       "convertTitle": "Convertir ajustes",
       "convertHelp": "Convierte los modelos principal y de respaldo en preajustes.",
@@ -1765,30 +1766,6 @@
     "description": "Las conversaciones se conservan. Puedes desarchivarlas en cualquier momento.",
     "unarchiveDescription": "Estos temas volverán a la barra lateral."
   },
-  "deleteConfirm": {
-    "title": "¿Eliminar este chat?",
-    "titleMany": "¿Eliminar {{count}} conversaciones?",
-    "cancel": "Cancelar",
-    "confirm": "Eliminar",
-    "automationsDescription": "Eliminar este tema también elimina sus tareas automáticas vinculadas.",
-    "automationsDescriptionMany": "También se eliminarán las automatizaciones vinculadas.",
-    "moreAutomations": "+ {{count}} más",
-    "confirmWithAutomations": "Eliminar",
-    "schedule": {
-      "at": "{{time}}",
-      "every": "Cada {{duration}}",
-      "cron": "Cron {{expr}}",
-      "cronWithTz": "Cron {{expr}} ({{tz}})",
-      "local": "Activador local",
-      "unknown": "Programación personalizada"
-    },
-    "next": {
-      "label": "Siguiente: {{time}}",
-      "disabled": "Pausada",
-      "local": "Esperando activador",
-      "none": "Sin próxima ejecución"
-    }
-  },
   "connection": {
     "idle": "Inactivo",
     "connecting": "Conectando…",
@@ -2183,6 +2160,7 @@
     "actions": "Acciones del mensaje",
     "streaming": "transmitiendo",
     "delivery": {
+      "waiting": "Pendiente de procesar",
       "sending": "Enviando",
       "failed": "No enviado"
     },
@@ -2210,6 +2188,8 @@
     "fallbackResponse": "Esta respuesta usa un modelo de respaldo: {{preset}}.",
     "copyReply": "Copiar",
     "copiedReply": "Copiado",
+    "expandUserMessage": "Mostrar más",
+    "collapseUserMessage": "Mostrar menos",
     "turnLatencyTitle": "Tiempo de respuesta (extremo a extremo)",
     "fileEditViewDiff": "Ver cambios",
     "fileEditViewLargeDiff": "Expandir cambios",
@@ -2544,11 +2524,16 @@
     "archiveFailed": "No se pudo cambiar el estado de archivado.",
     "unarchivedSingle": "Conversación desarchivada",
     "deleteFailedSingle": "No se pudo eliminar la conversación",
-    "deleteWindow": "Tienes {{seconds}} segundos para deshacer la acción.",
     "pendingDelete": "Se eliminarán {{count}} conversaciones",
     "archived": "{{count}} conversaciones archivadas",
     "unarchived": "{{count}} conversaciones desarchivadas",
-    "deleteFailed": "No se pudieron eliminar {{count}} conversaciones"
+    "deleteFailed": "No se pudieron eliminar {{count}} conversaciones",
+    "confirmDeleteAutomationsSingle": "¿Eliminar la conversación y sus automatizaciones?",
+    "confirmDeleteAutomations": "¿Eliminar {{count}} conversaciones y sus automatizaciones?",
+    "automationCountSingle": "1 automatización",
+    "automationCount": "{{count}} automatizaciones",
+    "excludeSession": "Conservar",
+    "excludeSessionAria": "Quitar {{title}} de esta eliminación"
   },
   "common": {
     "retry": "Reintentar",
@@ -2579,6 +2564,9 @@
       "timeoutTitle": "La solicitud al proveedor del modelo agotó el tiempo de espera",
       "rateLimitTitle": "Se alcanzó el límite de solicitudes del proveedor del modelo",
       "serverTitle": "Error del servicio del proveedor del modelo",
+      "imageInputTitle": "La entrada de imágenes está desactivada en este preajuste",
+      "imageRequestRejectedTitle": "El modelo rechazó la solicitud con imagen",
+      "imageInputBody": "Esta solicitud incluye imágenes. Revisa este preajuste o usa uno compatible con imágenes.",
       "unknownTitle": "La solicitud al proveedor del modelo falló",
       "bodyWithAttempt": "Se detuvo tras {{attempts}} intentos. Inténtalo más tarde o elige otro modelo.",
       "body": "Inténtalo más tarde o elige otro modelo."

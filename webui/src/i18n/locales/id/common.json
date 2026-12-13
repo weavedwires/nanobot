@@ -1067,7 +1067,8 @@
       "maxTokens": "Maks. token keluaran",
       "temperature": "Temperatur",
       "imageInput": "Input gambar",
-      "imageInputHelp": "Jika dinonaktifkan, permintaan berisi gambar akan melewati preset ini.",
+      "imageInputHelp": "Aktifkan hanya jika model mendukung gambar. Jika dinonaktifkan, permintaan berisi gambar akan melewati preset ini.",
+      "viewPreset": "Lihat preset",
       "reasoningEffort": "Upaya penalaran",
       "convertTitle": "Konversi pengaturan",
       "convertHelp": "Ubah model utama dan cadangan menjadi preset.",
@@ -1765,30 +1766,6 @@
     "description": "Percakapan tetap tersimpan. Anda dapat membatalkan arsipnya kapan saja.",
     "unarchiveDescription": "Topik ini akan kembali muncul di bilah samping."
   },
-  "deleteConfirm": {
-    "title": "Hapus obrolan ini?",
-    "titleMany": "Hapus {{count}} percakapan?",
-    "cancel": "Batal",
-    "confirm": "Hapus",
-    "automationsDescription": "Menghapus topik ini juga menghapus tugas otomatis terkait.",
-    "automationsDescriptionMany": "Automasi terkait juga akan dihapus.",
-    "moreAutomations": "+ {{count}} lagi",
-    "confirmWithAutomations": "Hapus",
-    "schedule": {
-      "at": "{{time}}",
-      "every": "Setiap {{duration}}",
-      "cron": "Cron {{expr}}",
-      "cronWithTz": "Cron {{expr}} ({{tz}})",
-      "local": "Pemicu lokal",
-      "unknown": "Jadwal khusus"
-    },
-    "next": {
-      "label": "Berikutnya: {{time}}",
-      "disabled": "Dijeda",
-      "local": "Menunggu pemicu",
-      "none": "Tidak ada jadwal berikutnya"
-    }
-  },
   "connection": {
     "idle": "Tidak aktif",
     "connecting": "Menghubungkan…",
@@ -2183,6 +2160,7 @@
     "actions": "Tindakan pesan",
     "streaming": "sedang mengalir",
     "delivery": {
+      "waiting": "Menunggu diproses",
       "sending": "Mengirim",
       "failed": "Belum terkirim"
     },
@@ -2210,6 +2188,8 @@
     "fallbackResponse": "Balasan ini beralih ke model cadangan dan dijawab oleh {{preset}}.",
     "copyReply": "Salin",
     "copiedReply": "Disalin",
+    "expandUserMessage": "Tampilkan lebih banyak",
+    "collapseUserMessage": "Tampilkan lebih sedikit",
     "turnLatencyTitle": "Waktu respons (ujung ke ujung)",
     "fileEditViewDiff": "Lihat perubahan",
     "fileEditViewLargeDiff": "Perluas perubahan",
@@ -2544,11 +2524,16 @@
     "archiveFailed": "Tidak dapat mengubah status arsip.",
     "unarchivedSingle": "Percakapan dikeluarkan dari arsip",
     "deleteFailedSingle": "Gagal menghapus percakapan",
-    "deleteWindow": "Anda punya {{seconds}} detik untuk mengurungkan tindakan.",
     "pendingDelete": "{{count}} percakapan akan dihapus",
     "archived": "{{count}} percakapan diarsipkan",
     "unarchived": "{{count}} percakapan dikeluarkan dari arsip",
-    "deleteFailed": "Gagal menghapus {{count}} percakapan"
+    "deleteFailed": "Gagal menghapus {{count}} percakapan",
+    "confirmDeleteAutomationsSingle": "Hapus percakapan dan otomatisasi terkait?",
+    "confirmDeleteAutomations": "Hapus {{count}} percakapan dan otomatisasi terkait?",
+    "automationCountSingle": "1 otomatisasi",
+    "automationCount": "{{count}} otomatisasi",
+    "excludeSession": "Simpan",
+    "excludeSessionAria": "Keluarkan {{title}} dari penghapusan ini"
   },
   "common": {
     "retry": "Coba lagi",
@@ -2579,6 +2564,9 @@
       "timeoutTitle": "Permintaan ke penyedia model kehabisan waktu",
       "rateLimitTitle": "Batas permintaan penyedia model tercapai",
       "serverTitle": "Kesalahan layanan penyedia model",
+      "imageInputTitle": "Input gambar dinonaktifkan untuk preset ini",
+      "imageRequestRejectedTitle": "Model menolak permintaan yang berisi gambar",
+      "imageInputBody": "Permintaan ini berisi gambar. Periksa preset ini atau gunakan preset yang mendukung gambar.",
       "unknownTitle": "Permintaan ke penyedia model gagal",
       "bodyWithAttempt": "Dihentikan setelah {{attempts}} percobaan. Coba lagi nanti atau pilih model lain.",
       "body": "Coba lagi nanti atau pilih model lain."

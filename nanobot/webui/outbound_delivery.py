@@ -19,6 +19,7 @@ from nanobot.bus.outbound_events import (
     RetryWaitEvent,
     RuntimeModelUpdatedEvent,
     SessionUpdatedEvent,
+    SideChannelReplyEvent,
     TurnEndEvent,
     TurnModelUpdatedEvent,
     UserInputEvent,
@@ -333,17 +334,13 @@ class WebUIOutboundDelivery:
             turn_id = msg.metadata.get(WEBUI_TURN_METADATA_KEY)
             turn_owner = msg.metadata.get(WEBSOCKET_TURN_OWNER_METADATA_KEY)
             owner = turn_owner if isinstance(turn_owner, str) else None
-            try:
-                if recipients and event.status in ("running", "idle"):
-                    await self._send_goal_status(
-                        msg.chat_id, event.status, started_at=event.started_at,
-                        turn_id=turn_id if isinstance(turn_id, str) else None,
-                    )
-            finally:
-                if event.status == "idle":
-                    clear_websocket_turn_if_current(
-                        msg.chat_id, owner, preserve_persistence_failure=True,
-                    )
+            if event.status == "idle":
+                clear_websocket_turn_if_current(msg.chat_id, owner, preserve_persistence_failure=True)
+            if recipients and event.status in ("running", "idle"):
+                await self._send_goal_status(
+                    msg.chat_id, event.status, started_at=event.started_at,
+                    turn_id=turn_id if isinstance(turn_id, str) else None,
+                )
             return
         if isinstance(event, TurnEndEvent):
             turn_id = msg.metadata.get(WEBUI_TURN_METADATA_KEY)
@@ -442,15 +439,22 @@ class WebUIOutboundDelivery:
             chat_id, persisted=persisted, metadata=metadata, phase=phase,
         )
 
+    async def _rewrite_markdown_images(self, text: str) -> str:
+        if "![" not in text:
+            return self._media.rewrite_local_markdown_images(text)
+        return await asyncio.to_thread(self._media.rewrite_local_markdown_images, text)
+
     async def _message_payload(self, msg: OutboundMessage, progress: ProgressEvent | None) -> dict[str, Any]:
         text = msg.content
         user_shell = msg.metadata.get(INBOUND_META_USER_SHELL) is True
         payload: MessageWirePayload = {
             "event": "message", "chat_id": msg.chat_id,
-            "text": text if user_shell else self._media.rewrite_local_markdown_images(text),
+            "text": text if user_shell else await self._rewrite_markdown_images(text),
         }
         if user_shell:
             payload["render_as"] = "text"
+        if isinstance(msg.event, SideChannelReplyEvent):
+            payload["side_channel"] = True
         turn_id = msg.metadata.get(WEBUI_TURN_METADATA_KEY)
         if isinstance(turn_id, str) and turn_id:
             payload["turn_id"] = turn_id
@@ -458,7 +462,7 @@ class WebUIOutboundDelivery:
             payload["media"] = msg.media
             urls: list[dict[str, str]] = []
             for entry in msg.media:
-                signed = self._media.sign_or_stage_media_path(Path(entry))
+                signed = await asyncio.to_thread(self._media.sign_or_stage_media_path, Path(entry))
                 if signed is not None:
                     urls.append(signed)
             if urls:
@@ -482,6 +486,9 @@ class WebUIOutboundDelivery:
         return dict(payload)
 
     async def _send_message(self, msg: OutboundMessage, progress: ProgressEvent | None) -> None:
+        if isinstance(msg.event, SideChannelReplyEvent) and msg.event.notification_id is not None:
+            # A deferred reply can outlive the command's turn_end. It must not reuse that sequence.
+            msg = replace(msg, metadata={**msg.metadata, WEBUI_TURN_METADATA_KEY: msg.event.notification_id})
         recipients = self._transport.webui_recipients(ChatAudience(msg.chat_id))
         body = await self._message_payload(msg, progress)
         await self._persist_turn_transcript_event(
@@ -559,7 +566,7 @@ class WebUIOutboundDelivery:
             if delta:
                 buffered.chunks.append(delta)
             full_text = "".join(buffered.chunks)
-            rewritten = self._media.rewrite_local_markdown_images(full_text)
+            rewritten = await self._rewrite_markdown_images(full_text)
             completed_text = rewritten
             if delta or rewritten != full_text:
                 payload["text"] = rewritten
@@ -591,7 +598,8 @@ class WebUIOutboundDelivery:
         turn_owner: str | None = None,
         context_graph_parts: ContextGraphParts | None = None,
     ) -> None:
-        recipients = self._transport.webui_recipients(ChatAudience(chat_id))
+        audience = ChatAudience(chat_id)
+        recipients = () if persistence == "turn_complete" else self._transport.webui_recipients(audience)
         body: dict[str, Any] = dict(payload)
         if persistence == "turn_activity":
             await self._persist_turn_transcript_event(
@@ -607,10 +615,11 @@ class WebUIOutboundDelivery:
                 chat_id, body, metadata=metadata, phase="complete",
                 transcript_overrides={WEBUI_TRANSCRIPT_INCOMPLETE_KEY: True} if prior_failure else None,
             )
-            if persisted:
-                # A durable incomplete marker allows HTTP recovery after restart.
-                clear_websocket_turn_if_current(chat_id, turn_owner)
+            clear_websocket_turn_if_current(chat_id, turn_owner, preserve_persistence_failure=not persisted)
             self.discard(chat_id, complete=True)
+            # Include connections that may have seen this owner as live while
+            # the terminal write was pending.
+            recipients = self._transport.webui_recipients(audience)
         await self._fanout(recipients, body, label=f" {body['event']} ")
 
     async def _send_goal_state(self, chat_id: str, blob: dict[str, Any]) -> None:

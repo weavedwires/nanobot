@@ -697,7 +697,8 @@
       "maxTokens": "Máx. de tokens de saída",
       "temperature": "Temperatura",
       "imageInput": "Entrada de imagens",
-      "imageInputHelp": "Quando desativada, solicitações com imagens ignoram esta predefinição.",
+      "imageInputHelp": "Ative apenas se o modelo aceitar imagens. Quando desativada, solicitações com imagens ignoram esta predefinição.",
+      "viewPreset": "Ver predefinição",
       "reasoningEffort": "Esforço de raciocínio",
       "convertTitle": "Converter ajustes",
       "convertHelp": "Converta os modelos principal e alternativo em presets.",
@@ -1767,30 +1768,6 @@
     "description": "As conversas são mantidas. Você pode desarquivá-las a qualquer momento.",
     "unarchiveDescription": "Estes tópicos voltarão à barra lateral."
   },
-  "deleteConfirm": {
-    "title": "Excluir esta conversa?",
-    "titleMany": "Excluir {{count}} conversas?",
-    "cancel": "Cancelar",
-    "confirm": "Excluir",
-    "automationsDescription": "Excluir este tópico também exclui suas automações vinculadas.",
-    "automationsDescriptionMany": "As automações vinculadas também serão excluídas.",
-    "moreAutomations": "+ {{count}} a mais",
-    "confirmWithAutomations": "Excluir",
-    "schedule": {
-      "at": "{{time}}",
-      "every": "A cada {{duration}}",
-      "cron": "Cron {{expr}}",
-      "cronWithTz": "Cron {{expr}} ({{tz}})",
-      "local": "Gatilho local",
-      "unknown": "Agendamento personalizado"
-    },
-    "next": {
-      "label": "Próxima: {{time}}",
-      "disabled": "Pausada",
-      "local": "Aguardando gatilho",
-      "none": "Sem próxima execução"
-    }
-  },
   "connection": {
     "idle": "Ocioso",
     "connecting": "Conectando…",
@@ -2185,6 +2162,7 @@
     "actions": "Ações da mensagem",
     "streaming": "transmitindo",
     "delivery": {
+      "waiting": "Aguardando processamento",
       "sending": "Enviando",
       "failed": "Não enviada"
     },
@@ -2418,6 +2396,8 @@
     "fallbackResponse": "Esta resposta usa um modelo alternativo: {{preset}}.",
     "copyReply": "Copiar",
     "copiedReply": "Copiado",
+    "expandUserMessage": "Mostrar mais",
+    "collapseUserMessage": "Mostrar menos",
     "turnLatencyTitle": "Tempo de resposta (ponta a ponta)",
     "fileEditViewDiff": "Ver alterações",
     "fileEditViewLargeDiff": "Expandir alterações",
@@ -2546,11 +2526,16 @@
     "archiveFailed": "Não foi possível alterar o status de arquivamento.",
     "unarchivedSingle": "Conversa desarquivada",
     "deleteFailedSingle": "Não foi possível excluir a conversa",
-    "deleteWindow": "Você tem {{seconds}} segundos para desfazer a ação.",
     "pendingDelete": "{{count}} conversas serão excluídas",
     "archived": "{{count}} conversas arquivadas",
     "unarchived": "{{count}} conversas desarquivadas",
-    "deleteFailed": "Não foi possível excluir {{count}} conversas"
+    "deleteFailed": "Não foi possível excluir {{count}} conversas",
+    "confirmDeleteAutomationsSingle": "Excluir a conversa e as automações vinculadas?",
+    "confirmDeleteAutomations": "Excluir {{count}} conversas e as automações vinculadas?",
+    "automationCountSingle": "1 automação",
+    "automationCount": "{{count}} automações",
+    "excludeSession": "Manter",
+    "excludeSessionAria": "Remover {{title}} desta exclusão"
   },
   "common": {
     "retry": "Tentar novamente",
@@ -2581,6 +2566,9 @@
       "timeoutTitle": "A solicitação ao provedor do modelo expirou",
       "rateLimitTitle": "Limite de solicitações do provedor do modelo atingido",
       "serverTitle": "Erro no serviço do provedor do modelo",
+      "imageInputTitle": "A entrada de imagens está desativada nesta predefinição",
+      "imageRequestRejectedTitle": "O modelo rejeitou a solicitação com imagem",
+      "imageInputBody": "Esta solicitação inclui imagens. Confira a predefinição ou use uma que aceite imagens.",
       "unknownTitle": "Falha na solicitação ao provedor do modelo",
       "bodyWithAttempt": "Interrompido após {{attempts}} tentativas. Tente mais tarde ou escolha outro modelo.",
       "body": "Tente mais tarde ou escolha outro modelo."

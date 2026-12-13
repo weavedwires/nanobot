@@ -27,7 +27,6 @@ from nanobot.session.manager import Session
 from nanobot.session.summary import SessionSummary
 from nanobot.utils.helpers import (
     detect_image_mime,
-    image_placeholder_text,
     is_native_image_mime,
     load_bundled_template,
 )
@@ -377,22 +376,21 @@ class ContextBuilder:
         media_blocks: list[dict[str, Any]] = []
         for path in image_paths or ():
             p = Path(path)
-            if not p.is_file():
+            try:
+                if not p.is_file():
+                    continue
+                raw = p.read_bytes()
+            except OSError:
                 continue
-            raw = p.read_bytes()
-            # Re-detect from the bytes used for the request: the file may have
-            # changed since attachment routing, and the data URL needs its MIME.
             mime = detect_image_mime(raw) or mimetypes.guess_type(path)[0]
             # Only provider-supported raster formats: unsupported ones (svg, ...)
             # make gateways reject the whole request.
             if not is_native_image_mime(mime):
                 continue
             b64 = base64.b64encode(raw).decode()
-            media_blocks.append({"type": "text", "text": image_placeholder_text(str(p))})
             media_blocks.append({
                 "type": "image_url",
                 "image_url": {"url": f"data:{mime};base64,{b64}"},
-                "_meta": {"path": str(p)},
             })
 
         for path in audio_paths or ():
@@ -407,4 +405,6 @@ class ContextBuilder:
 
         if not media_blocks:
             return text
-        return media_blocks + [{"type": "text", "text": text}]
+        if text:
+            media_blocks.append({"type": "text", "text": text})
+        return media_blocks

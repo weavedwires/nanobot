@@ -1067,7 +1067,8 @@
       "maxTokens": "最大出力トークン",
       "temperature": "温度",
       "imageInput": "画像入力",
-      "imageInputHelp": "オフにすると、画像を含むリクエストではこのプリセットをスキップします。",
+      "imageInputHelp": "モデルが画像に対応している場合のみオンにしてください。オフにすると、画像を含むリクエストではこのプリセットをスキップします。",
+      "viewPreset": "プリセットを確認",
       "reasoningEffort": "推論の強度",
       "convertTitle": "設定を変換",
       "convertHelp": "主モデルと予備モデルをプリセットに変換します。",
@@ -1765,30 +1766,6 @@
     "description": "会話履歴は保持され、いつでもアーカイブを解除できます。",
     "unarchiveDescription": "これらのトピックがサイドバーに再表示されます。"
   },
-  "deleteConfirm": {
-    "title": "このチャットを削除しますか？",
-    "titleMany": "{{count}} 件の会話を削除しますか？",
-    "cancel": "キャンセル",
-    "confirm": "削除",
-    "automationsDescription": "このトピックを削除すると、関連する自動タスクも削除されます。",
-    "automationsDescriptionMany": "関連する自動タスクも削除されます。",
-    "moreAutomations": "他 {{count}} 件",
-    "confirmWithAutomations": "削除",
-    "schedule": {
-      "at": "{{time}}",
-      "every": "{{duration}} ごと",
-      "cron": "Cron {{expr}}",
-      "cronWithTz": "Cron {{expr}}（{{tz}}）",
-      "local": "ローカルトリガー",
-      "unknown": "カスタムスケジュール"
-    },
-    "next": {
-      "label": "次回: {{time}}",
-      "disabled": "一時停止中",
-      "local": "トリガー待ち",
-      "none": "次回実行なし"
-    }
-  },
   "connection": {
     "idle": "待機中",
     "connecting": "接続中…",
@@ -2183,6 +2160,7 @@
     "actions": "メッセージ操作",
     "streaming": "生成中",
     "delivery": {
+      "waiting": "処理待ち",
       "sending": "送信中",
       "failed": "未送信"
     },
@@ -2210,6 +2188,8 @@
     "fallbackResponse": "この返信では代替モデルに切り替わり、{{preset}} が回答しています。",
     "copyReply": "コピー",
     "copiedReply": "コピー済み",
+    "expandUserMessage": "さらに表示",
+    "collapseUserMessage": "折りたたむ",
     "turnLatencyTitle": "応答時間（全行程）",
     "fileEditViewDiff": "変更を表示",
     "fileEditViewLargeDiff": "変更を展開",
@@ -2544,11 +2524,16 @@
     "archiveFailed": "アーカイブ状態を変更できませんでした。",
     "unarchivedSingle": "会話のアーカイブを解除しました",
     "deleteFailedSingle": "会話を削除できませんでした",
-    "deleteWindow": "{{seconds}} 秒以内なら元に戻せます。",
     "pendingDelete": "{{count}} 件の会話を削除します",
     "archived": "{{count}} 件の会話をアーカイブしました",
     "unarchived": "{{count}} 件の会話のアーカイブを解除しました",
-    "deleteFailed": "{{count}} 件の会話を削除できませんでした"
+    "deleteFailed": "{{count}} 件の会話を削除できませんでした",
+    "confirmDeleteAutomationsSingle": "会話と関連する自動タスクを削除しますか？",
+    "confirmDeleteAutomations": "{{count}} 件の会話と関連する自動タスクを削除しますか？",
+    "automationCountSingle": "タスク 1 件",
+    "automationCount": "タスク {{count}} 件",
+    "excludeSession": "残す",
+    "excludeSessionAria": "「{{title}}」を削除対象から外す"
   },
   "common": {
     "retry": "再試行",
@@ -2579,6 +2564,9 @@
       "timeoutTitle": "モデルプロバイダーへのリクエストがタイムアウトしました",
       "rateLimitTitle": "モデルプロバイダーのリクエスト上限に達しました",
       "serverTitle": "モデルプロバイダーでサービスエラーが発生しました",
+      "imageInputTitle": "このプリセットでは画像入力がオフです",
+      "imageRequestRejectedTitle": "モデルが画像付きのリクエストを拒否しました",
+      "imageInputBody": "このリクエストには画像が含まれています。プリセットを確認するか、画像対応のプリセットを使用してください。",
       "unknownTitle": "モデルプロバイダーへのリクエストに失敗しました",
       "bodyWithAttempt": "{{attempts}} 回試行して停止しました。後でもう一度試すか、別のモデルを選んでください。",
       "body": "後でもう一度試すか、別のモデルを選んでください。"

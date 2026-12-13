@@ -877,7 +877,8 @@
       "maxTokens": "Max output tokens",
       "temperature": "Temperature",
       "imageInput": "Image input",
-      "imageInputHelp": "When off, requests containing images skip this preset.",
+      "imageInputHelp": "Turn on only if the model supports images. When off, requests containing images skip this preset.",
+      "viewPreset": "View preset",
       "reasoningEffort": "Reasoning effort",
       "convertTitle": "Convert setup",
       "convertHelp": "Convert primary and fallback models to presets.",
@@ -1947,30 +1948,6 @@
     "description": "Conversations are kept. You can unarchive them at any time.",
     "unarchiveDescription": "These topics will return to the sidebar."
   },
-  "deleteConfirm": {
-    "title": "Delete this topic?",
-    "titleMany": "Delete {{count}} conversations?",
-    "cancel": "Cancel",
-    "confirm": "Delete",
-    "automationsDescription": "Deleting this topic also deletes its linked automations.",
-    "automationsDescriptionMany": "Linked automations will also be deleted.",
-    "moreAutomations": "+ {{count}} more",
-    "confirmWithAutomations": "Delete",
-    "schedule": {
-      "at": "{{time}}",
-      "every": "Every {{duration}}",
-      "cron": "Cron {{expr}}",
-      "cronWithTz": "Cron {{expr}} ({{tz}})",
-      "local": "Local trigger",
-      "unknown": "Custom schedule"
-    },
-    "next": {
-      "label": "Next: {{time}}",
-      "disabled": "Paused",
-      "local": "Waiting for trigger",
-      "none": "No next run"
-    }
-  },
   "connection": {
     "idle": "Idle",
     "connecting": "Connecting…",
@@ -2365,6 +2342,7 @@
     "actions": "Message actions",
     "streaming": "streaming",
     "delivery": {
+      "waiting": "Waiting to be processed",
       "sending": "Sending",
       "failed": "Not sent"
     },
@@ -2598,6 +2576,8 @@
     "fallbackResponse": "This reply switched to a fallback model, answered by {{preset}}.",
     "copyReply": "Copy",
     "copiedReply": "Copied",
+    "expandUserMessage": "Show more",
+    "collapseUserMessage": "Show less",
     "turnLatencyTitle": "Response time (end-to-end)",
     "fileEditViewDiff": "View changes",
     "fileEditViewLargeDiff": "Expand changes",
@@ -2726,11 +2706,16 @@
     "archiveFailed": "Could not change archive status.",
     "unarchivedSingle": "Topic unarchived",
     "deleteFailedSingle": "Could not delete the topic",
-    "deleteWindow": "You have {{seconds}} seconds to undo.",
     "pendingDelete": "{{count}} topics will be deleted",
     "archived": "{{count}} topics archived",
     "unarchived": "{{count}} topics unarchived",
-    "deleteFailed": "Could not delete {{count}} topics"
+    "deleteFailed": "Could not delete {{count}} topics",
+    "confirmDeleteAutomationsSingle": "Delete topic and linked automations?",
+    "confirmDeleteAutomations": "Delete {{count}} topics and linked automations?",
+    "automationCountSingle": "1 automation",
+    "automationCount": "{{count}} automations",
+    "excludeSession": "Keep",
+    "excludeSessionAria": "Exclude {{title}} from deletion"
   },
   "common": {
     "retry": "Retry",
@@ -2761,6 +2746,9 @@
       "timeoutTitle": "Model provider request timed out",
       "rateLimitTitle": "Model provider rate limit reached",
       "serverTitle": "Model provider service error",
+      "imageInputTitle": "Image input is off for this preset",
+      "imageRequestRejectedTitle": "The model rejected the image request",
+      "imageInputBody": "This request includes images. Check the preset or use one that supports images.",
       "unknownTitle": "Model provider request failed",
       "bodyWithAttempt": "Stopped after {{attempts}} attempts. Try again later or choose another model.",
       "body": "Try again later or choose another model."

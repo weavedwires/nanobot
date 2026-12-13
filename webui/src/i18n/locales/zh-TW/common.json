@@ -1067,7 +1067,8 @@
       "maxTokens": "輸出 Token 上限",
       "temperature": "溫度",
       "imageInput": "圖像輸入",
-      "imageInputHelp": "關閉後，含圖片的請求會略過此預設。",
+      "imageInputHelp": "僅在模型支援圖片時開啟。關閉後，含圖片的請求會略過此預設。",
+      "viewPreset": "查看預設",
       "reasoningEffort": "推理強度",
       "convertTitle": "轉換設定",
       "convertHelp": "將主模型和備用模型轉為預設",
@@ -1765,30 +1766,6 @@
     "description": "聊天記錄會保留，可隨時取消封存。",
     "unarchiveDescription": "這些話題將重新顯示在側欄中。"
   },
-  "deleteConfirm": {
-    "title": "刪除這個話題？",
-    "titleMany": "刪除這 {{count}} 個對話？",
-    "cancel": "取消",
-    "confirm": "刪除",
-    "automationsDescription": "刪除話題也會刪除關聯的自動任務",
-    "automationsDescriptionMany": "關聯的自動任務也會一併刪除。",
-    "moreAutomations": "另有 {{count}} 個",
-    "confirmWithAutomations": "刪除",
-    "schedule": {
-      "at": "{{time}}",
-      "every": "每 {{duration}}",
-      "cron": "Cron {{expr}}",
-      "cronWithTz": "Cron {{expr}}（{{tz}}）",
-      "local": "本機觸發器",
-      "unknown": "自訂排程"
-    },
-    "next": {
-      "label": "下次：{{time}}",
-      "disabled": "已暫停",
-      "local": "等待觸發",
-      "none": "沒有下次執行"
-    }
-  },
   "connection": {
     "idle": "閒置",
     "connecting": "連線中…",
@@ -2183,6 +2160,7 @@
     "actions": "訊息操作",
     "streaming": "串流輸出中",
     "delivery": {
+      "waiting": "等待處理",
       "sending": "傳送中",
       "failed": "未傳送"
     },
@@ -2209,6 +2187,8 @@
     "fallbackResponse": "本則回覆已切換至備用模型，由 {{preset}} 回答。",
     "copyReply": "複製",
     "copiedReply": "已複製",
+    "expandUserMessage": "展開",
+    "collapseUserMessage": "收起",
     "turnLatencyTitle": "回覆耗時",
     "fileEditViewDiff": "檢視修改",
     "fileEditViewLargeDiff": "展開修改",
@@ -2544,11 +2524,16 @@
     "archiveFailed": "無法變更封存狀態。",
     "unarchivedSingle": "已取消封存",
     "deleteFailedSingle": "無法刪除對話",
-    "deleteWindow": "可在 {{seconds}} 秒內復原。",
     "pendingDelete": "即將刪除 {{count}} 個對話",
     "archived": "已封存 {{count}} 個對話",
     "unarchived": "已取消封存 {{count}} 個對話",
-    "deleteFailed": "無法刪除 {{count}} 個對話"
+    "deleteFailed": "無法刪除 {{count}} 個對話",
+    "confirmDeleteAutomationsSingle": "刪除對話及關聯自動任務？",
+    "confirmDeleteAutomations": "刪除 {{count}} 個對話及關聯自動任務？",
+    "automationCountSingle": "1 個任務",
+    "automationCount": "{{count}} 個任務",
+    "excludeSession": "保留",
+    "excludeSessionAria": "從本次刪除中移除「{{title}}」"
   },
   "common": {
     "retry": "重試",
@@ -2579,6 +2564,9 @@
       "timeoutTitle": "模型供應商請求逾時",
       "rateLimitTitle": "模型供應商請求受到限制",
       "serverTitle": "模型供應商服務發生錯誤",
+      "imageInputTitle": "此預設的圖像輸入已關閉",
+      "imageRequestRejectedTitle": "模型拒絕了含有圖片的請求",
+      "imageInputBody": "這次請求包含圖片。請檢查此預設，或使用支援圖片的預設。",
       "unknownTitle": "模型供應商請求失敗",
       "bodyWithAttempt": "已嘗試 {{attempts}} 次，仍未成功。可稍後繼續或切換模型。",
       "body": "可稍後繼續或切換模型。"

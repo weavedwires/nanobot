@@ -212,6 +212,7 @@ export function ModelsSettings({
   form,
   setForm,
   editingPresetName,
+  imageInputPreset,
   presetNameError,
   error,
   settings,
@@ -243,6 +244,7 @@ export function ModelsSettings({
   form: AgentSettingsDraft;
   setForm: Dispatch<SetStateAction<AgentSettingsDraft>>;
   editingPresetName: string;
+  imageInputPreset?: string;
   presetNameError: string | null;
   error?: string | null;
   settings: SettingsPayload;
@@ -273,7 +275,6 @@ export function ModelsSettings({
   const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
     t(key, { defaultValue: fallback, ...(values ?? {}) });
   const [editorOpen, setEditorOpen] = useState(false);
-  const [hideEditorReturnFocus, setHideEditorReturnFocus] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const resolvedAutomaticAPI = useAutomaticModelAPI({
     token,
@@ -286,6 +287,9 @@ export function ModelsSettings({
   });
   const editorTriggerRef = useRef<HTMLElement | null>(null);
   const presetNameInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLButtonElement>(null);
+  const openedImagePreset = useRef<string>();
+  const focusImageInput = useRef(false);
   const suggestedPresetNameRef = useRef<string | null>(null);
   const presetContextInitializedRef = useRef(false);
   const [editorRowKey, setEditorRowKey] = useState<string | null>(null);
@@ -404,20 +408,11 @@ export function ModelsSettings({
     disabled: callOrderBusy,
     onReorder: (keys) => onChangeCallOrder(keys.map((key) => presetRows.find((row) => row.key === key)!.name)),
   });
-  const selectPreset = async (
+  const openPreset = (
     preset: SettingsPayload["model_presets"][number],
     rowKey: string,
   ) => {
-    setHideEditorReturnFocus(false);
-    editorTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const toggleCurrentPreset =
-      !creating && selectedPreset?.name === preset.name && activeEditorRowKey === rowKey;
-    if (edits.needsCompletion() && !(await edits.commit())) return;
     onSelectConfiguration(preset.name);
-    if (toggleCurrentPreset) {
-      setEditorOpen((open) => !open);
-      return;
-    }
     setForm((prev) => ({
       ...prev,
       modelPreset: preset.name,
@@ -437,6 +432,27 @@ export function ModelsSettings({
     setEditorRowKey(rowKey);
     setEditorOpen(true);
   };
+  const selectPreset = async (
+    preset: SettingsPayload["model_presets"][number],
+    rowKey: string,
+  ) => {
+    editorTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (edits.needsCompletion() && !(await edits.commit())) return;
+    if (!creating && selectedPreset?.name === preset.name && activeEditorRowKey === rowKey) {
+      setEditorOpen((open) => !open);
+    } else {
+      openPreset(preset, rowKey);
+    }
+  };
+
+  useEffect(() => {
+    if (openedImagePreset.current === imageInputPreset) return;
+    const row = presetRows.find(({ name }) => name === imageInputPreset);
+    openedImagePreset.current = imageInputPreset;
+    if (!row?.preset) return;
+    focusImageInput.current = true;
+    openPreset(row.preset, row.key);
+  });
 
   const moveCallOrderItem = (index: number, offset: -1 | 1) => {
     if (callOrderBusy) return;
@@ -575,6 +591,7 @@ export function ModelsSettings({
         description={t("settings.models.imageInputHelp")}
       >
         <ToggleButton
+          ref={imageInputRef}
           checked={form.supportsImages}
           label={t("settings.models.imageInput")}
           disabled={saving || creatingSaving}
@@ -829,11 +846,9 @@ export function ModelsSettings({
                         aria-label={ordered ? `${name}. ${t("settings.models.dragToReorder")}` : name}
                         data-testid={`model-call-order-row-${name}`}
                         onPointerDown={(event) => {
-                          setHideEditorReturnFocus(false);
                           presetDrag.start(event, key);
                         }}
                         onKeyDown={(event) => {
-                          if (event.key !== "Escape") setHideEditorReturnFocus(false);
                           if (event.currentTarget !== event.target) return;
                           if (ordered && event.key === "ArrowUp") {
                             event.preventDefault();
@@ -852,7 +867,7 @@ export function ModelsSettings({
                           ordered && (callOrderBusy ? "cursor-wait" : "cursor-grab active:cursor-grabbing"),
                           !isDragging && "settings-hover",
                           isSelected && "bg-muted/45",
-                          !hideEditorReturnFocus && "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         )}
                       >
                         <div className="contents">
@@ -862,8 +877,7 @@ export function ModelsSettings({
                             aria-haspopup="dialog"
                             disabled={!preset}
                             onClick={() => preset && selectPreset(preset, key)}
-                            className={cn("col-span-2 grid min-w-0 grid-cols-subgrid items-center rounded-control text-left outline-none",
-                              !hideEditorReturnFocus && "focus-visible:ring-2 focus-visible:ring-ring")}
+                            className="col-span-2 grid min-w-0 grid-cols-subgrid items-center rounded-control text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             {presetConfigured ? (
                               <span className={cn("relative aspect-square min-w-8", primary ? "w-[calc(var(--preset-title-size)*1.375+1.5rem)]" : "h-8")}>
@@ -959,13 +973,10 @@ export function ModelsSettings({
               type="button"
               variant="link"
               size="sm"
-              className={cn("mr-auto h-11 gap-2 text-[13px] font-normal text-muted-foreground hover:font-semibold hover:text-orange-700 hover:no-underline dark:hover:text-orange-400 sm:h-9",
-                hideEditorReturnFocus && "focus-visible:ring-0 focus-visible:ring-offset-0")}
-              onKeyDown={(event) => { if (event.key !== "Escape") setHideEditorReturnFocus(false); }}
+              className="mr-auto h-11 gap-2 text-[13px] font-normal text-muted-foreground hover:font-semibold hover:text-orange-700 hover:no-underline dark:hover:text-orange-400 sm:h-9"
               disabled={callOrderBusy}
               onClick={(event) => {
                 editorTriggerRef.current = event.currentTarget;
-                setHideEditorReturnFocus(false);
                 setEditorRowKey(null);
                 setEditorOpen(true);
                 onBeginCreate();
@@ -992,8 +1003,13 @@ export function ModelsSettings({
         <DialogContent aria-describedby={undefined}
           onChangeCapture={edits.onChangeCapture} onFocusCapture={edits.onFocusCapture}
           onBlurCapture={edits.onBlurCapture}
-          onEscapeKeyDown={() => setHideEditorReturnFocus(true)}
           className="relative max-h-[85dvh] w-[min(calc(100vw-2rem),40rem)] max-w-none gap-0 overflow-y-auto p-0"
+          onOpenAutoFocus={(event) => {
+            if (!focusImageInput.current || !imageInputRef.current) return;
+            focusImageInput.current = false;
+            event.preventDefault();
+            imageInputRef.current.focus();
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             editorTriggerRef.current?.focus();

@@ -1067,7 +1067,8 @@
       "maxTokens": "최대 출력 토큰",
       "temperature": "온도",
       "imageInput": "이미지 입력",
-      "imageInputHelp": "끄면 이미지가 포함된 요청에서 이 프리셋을 건너뜁니다.",
+      "imageInputHelp": "모델이 이미지를 지원할 때만 켜세요. 끄면 이미지가 포함된 요청에서 이 프리셋을 건너뜁니다.",
+      "viewPreset": "프리셋 보기",
       "reasoningEffort": "추론 강도",
       "convertTitle": "설정 변환",
       "convertHelp": "주 모델과 대체 모델을 프리셋으로 변환하세요.",
@@ -1765,30 +1766,6 @@
     "description": "대화 기록은 유지되며 언제든지 보관을 해제할 수 있습니다.",
     "unarchiveDescription": "이 주제들이 사이드바에 다시 표시됩니다."
   },
-  "deleteConfirm": {
-    "title": "이 채팅을 삭제할까요?",
-    "titleMany": "대화 {{count}}개를 삭제할까요?",
-    "cancel": "취소",
-    "confirm": "삭제",
-    "automationsDescription": "이 주제를 삭제하면 연결된 자동 작업도 삭제됩니다.",
-    "automationsDescriptionMany": "연결된 자동화도 함께 삭제됩니다.",
-    "moreAutomations": "+ {{count}}개 더",
-    "confirmWithAutomations": "삭제",
-    "schedule": {
-      "at": "{{time}}",
-      "every": "{{duration}}마다",
-      "cron": "Cron {{expr}}",
-      "cronWithTz": "Cron {{expr}} ({{tz}})",
-      "local": "로컬 트리거",
-      "unknown": "사용자 지정 일정"
-    },
-    "next": {
-      "label": "다음: {{time}}",
-      "disabled": "일시 중지됨",
-      "local": "트리거 대기 중",
-      "none": "다음 실행 없음"
-    }
-  },
   "connection": {
     "idle": "대기 중",
     "connecting": "연결 중…",
@@ -2183,6 +2160,7 @@
     "actions": "메시지 작업",
     "streaming": "생성 중",
     "delivery": {
+      "waiting": "처리 대기 중",
       "sending": "전송 중",
       "failed": "전송되지 않음"
     },
@@ -2210,6 +2188,8 @@
     "fallbackResponse": "이 응답은 대체 모델로 전환되어 {{preset}}이(가) 답변합니다.",
     "copyReply": "복사",
     "copiedReply": "복사됨",
+    "expandUserMessage": "더 보기",
+    "collapseUserMessage": "접기",
     "turnLatencyTitle": "응답 시간(엔드투엔드)",
     "fileEditViewDiff": "변경 보기",
     "fileEditViewLargeDiff": "변경 펼치기",
@@ -2544,11 +2524,16 @@
     "archiveFailed": "보관 상태를 변경하지 못했습니다.",
     "unarchivedSingle": "대화 보관을 해제했습니다",
     "deleteFailedSingle": "대화를 삭제하지 못했습니다",
-    "deleteWindow": "{{seconds}}초 안에 삭제를 취소할 수 있습니다.",
     "pendingDelete": "대화 {{count}}개가 곧 삭제됩니다",
     "archived": "대화 {{count}}개를 보관했습니다",
     "unarchived": "대화 {{count}}개의 보관을 해제했습니다",
-    "deleteFailed": "대화 {{count}}개를 삭제하지 못했습니다"
+    "deleteFailed": "대화 {{count}}개를 삭제하지 못했습니다",
+    "confirmDeleteAutomationsSingle": "대화와 연결된 자동 작업을 삭제할까요?",
+    "confirmDeleteAutomations": "대화 {{count}}개와 연결된 자동 작업을 삭제할까요?",
+    "automationCountSingle": "작업 1개",
+    "automationCount": "작업 {{count}}개",
+    "excludeSession": "유지",
+    "excludeSessionAria": "{{title}}을(를) 삭제 대상에서 제외"
   },
   "common": {
     "retry": "다시 시도",
@@ -2579,6 +2564,9 @@
       "timeoutTitle": "모델 제공업체 요청 시간 초과",
       "rateLimitTitle": "모델 제공업체 요청 한도 초과",
       "serverTitle": "모델 제공업체 서비스 오류",
+      "imageInputTitle": "이 프리셋의 이미지 입력이 꺼져 있습니다",
+      "imageRequestRejectedTitle": "모델이 이미지가 포함된 요청을 거부했습니다",
+      "imageInputBody": "이 요청에 이미지가 포함되어 있습니다. 프리셋을 확인하거나 이미지를 지원하는 프리셋을 사용하세요.",
       "unknownTitle": "모델 제공업체 요청 실패",
       "bodyWithAttempt": "{{attempts}}회 시도 후 중지했습니다. 나중에 다시 시도하거나 다른 모델을 선택하세요.",
       "body": "나중에 다시 시도하거나 다른 모델을 선택하세요."

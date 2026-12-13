@@ -84,6 +84,11 @@
   inherits: false;
   initial-value: transparent;
 }
+@property --pending-edge-progress {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: -20%;
+}
 
 /* Design tokens — HSL form, sourced from shadcn/ui's "neutral" palette. */
 @layer base {
@@ -229,6 +234,11 @@
     @apply border-border;
   }
 
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.55);
+    outline-offset: 2px;
+  }
+
   *,
   ::before,
   ::after {
@@ -341,36 +351,6 @@
     position: relative;
     isolation: isolate;
     overflow: hidden;
-  }
-
-  .kv-cache-not-reused {
-    background: hsl(var(--usage-token) / 0.84);
-  }
-
-  .kv-cache-reused {
-    background-color: hsl(var(--usage-token) / 0.1);
-    background-image: repeating-linear-gradient(
-      135deg,
-      hsl(var(--usage-token) / 0.46) 0,
-      hsl(var(--usage-token) / 0.46) 1px,
-      transparent 1px,
-      transparent 4px
-    );
-  }
-
-  .dark .kv-cache-not-reused {
-    background: hsl(var(--usage-token) / 0.92);
-  }
-
-  .dark .kv-cache-reused {
-    background-color: hsl(var(--usage-token) / 0.15);
-    background-image: repeating-linear-gradient(
-      135deg,
-      hsl(var(--usage-token) / 0.58) 0,
-      hsl(var(--usage-token) / 0.58) 1px,
-      transparent 1px,
-      transparent 4px
-    );
   }
 
   .composer-model-badge::before {
@@ -781,8 +761,18 @@
     overflow: hidden;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .expandable-text {
+    .expandable-text,
+    .user-message-collapsible-body {
       transition: height 240ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .user-message-toggle-bar {
+      transition: bottom 240ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .user-message-stack {
+      transition: height 240ms cubic-bezier(0.4, 0, 0.2, 1), opacity 180ms ease-out;
+    }
+    .user-message-stack-sheet {
+      transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease-out;
     }
     .inline-disclosure {
       transition:
@@ -1068,10 +1058,10 @@
 
 [data-context-block-active] .message-block-menu-trigger,
 [data-message-context-menu-open] .message-block-menu-trigger,
-.message-block-menu-trigger:focus-visible,
+:where(:root:not([data-focus-modality="pointer"])) .message-block-menu-trigger:focus-visible,
 [data-context-block-active] .message-block-hover-time,
 [data-message-context-menu-open] .message-block-hover-time,
-.message-block-hover-time:focus-visible {
+:where(:root:not([data-focus-modality="pointer"])) .message-block-hover-time:focus-visible {
   pointer-events: auto;
   opacity: 1;
 }
@@ -1237,8 +1227,260 @@
 .user-message-surface,
 .side-panel-surface {
   --composer-shadow-color: 240 10% 16%;
-  --tw-shadow: inset 0 0 0 1px hsl(var(--border) / 0.75), 0 4px 18px -8px hsl(var(--composer-shadow-color) / 0.12);
+  --surface-depth-shadow: 0 4px 18px -8px hsl(var(--composer-shadow-color) / 0.12);
+  --tw-shadow: inset 0 0 0 1px hsl(var(--border) / 0.75), var(--surface-depth-shadow);
   box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+}
+
+.user-message-surface-dashed,
+.user-message-surface[data-pending-edge="sealing"] {
+  --tw-shadow: var(--surface-depth-shadow);
+}
+
+.user-message-collapsible {
+  padding-bottom: 2.5rem;
+}
+
+.user-message-collapsible-masked {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.75rem), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 2.75rem), transparent 100%);
+}
+
+[data-user-text-bubble][data-user-message-collapsed="true"] {
+  --user-message-stack-height: 10px;
+}
+
+.user-message-toggle-bar {
+  bottom: var(--user-message-stack-height, 0px);
+}
+
+.user-message-stack {
+  --composer-shadow-color: 240 10% 16%;
+  height: 10px;
+  overflow: visible;
+  opacity: 1;
+}
+
+.dark .user-message-stack {
+  --composer-shadow-color: 240 12% 3%;
+}
+
+.user-message-stack[data-state="hidden"] {
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.user-message-stack-sheet {
+  display: block;
+  height: 5px;
+  border-inline: 1px solid hsl(var(--border) / 0.82);
+  border-bottom: 1px solid hsl(var(--border) / 0.82);
+  background-color: hsl(var(--secondary) / 0.62);
+  box-shadow: 0 2px 6px -2px hsl(var(--composer-shadow-color) / 0.1);
+}
+
+.dark .user-message-stack-sheet {
+  border-color: hsl(var(--border) / 0.92);
+}
+
+.user-message-stack-sheet-first {
+  margin-inline: 1rem;
+  border-bottom-left-radius: 0.625rem;
+  border-bottom-right-radius: 0.625rem;
+}
+
+.user-message-stack-sheet-second {
+  margin-inline: 2rem;
+  border-bottom-left-radius: 0.5rem;
+  border-bottom-right-radius: 0.5rem;
+  border-color: hsl(var(--border) / 0.62);
+  background-color: hsl(var(--secondary) / 0.42);
+  box-shadow: 0 2px 6px -2px hsl(var(--composer-shadow-color) / 0.08);
+}
+
+.dark .user-message-stack-sheet-second {
+  border-color: hsl(var(--border) / 0.68);
+}
+
+.user-message-stack[data-state="hidden"] .user-message-stack-sheet {
+  transform: translateY(-5px);
+}
+
+.user-message-stack[data-temporary="true"] .user-message-stack-sheet {
+  background-color: transparent;
+  border-style: dashed;
+  border-color: hsl(var(--muted-foreground) / 0.34);
+}
+
+.user-message-stack[data-temporary="true"] .user-message-stack-sheet-second {
+  border-color: hsl(var(--muted-foreground) / 0.22);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  [data-user-text-bubble][data-user-message-collapsed="true"]:has([data-user-message-toggle]:hover) .user-message-stack-sheet-first {
+    transform: translateY(1px);
+  }
+  [data-user-text-bubble][data-user-message-collapsed="true"]:has([data-user-message-toggle]:hover) .user-message-stack-sheet-second {
+    transform: translateY(2px);
+  }
+}
+
+@media (pointer: coarse) {
+  .user-message-collapsible {
+    padding-bottom: 3.25rem;
+  }
+}
+
+.pending-edge-overlay {
+  --pending-edge-progress: -20%;
+  --pending-edge-solid-color: hsl(var(--border) / 0.75);
+  --pending-edge-sheen-color: hsl(var(--foreground) / 0.34);
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  corner-shape: inherit;
+}
+
+.dark .pending-edge-overlay {
+  --pending-edge-sheen-color: hsl(var(--foreground) / 0.42);
+}
+
+.pending-edge-overlay[data-solid-tone="card"] {
+  --pending-edge-solid-color: hsl(var(--border) / 0.70);
+}
+
+.pending-edge-overlay[data-solid-tone="media"] {
+  --pending-edge-solid-color: hsl(var(--border) / 0.60);
+}
+
+.pending-edge-overlay[data-pending-edge-overlay="sealing"] {
+  animation: pending-edge-seal 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pending-edge-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  corner-shape: inherit;
+}
+
+.pending-edge-layer-dashed {
+  border: 1px dashed hsl(var(--muted-foreground) / 0.30);
+}
+
+.pending-edge-overlay[data-pending-edge-overlay="pending"] .pending-edge-layer-dashed {
+  border-color: hsl(var(--muted-foreground) / 0.58);
+  animation: pending-edge-breathe 2s ease-in-out infinite;
+}
+
+.dark .pending-edge-overlay[data-pending-edge-overlay="pending"] .pending-edge-layer-dashed {
+  border-color: hsl(var(--muted-foreground) / 0.62);
+}
+
+.pending-edge-overlay[data-pending-edge-overlay="sealing"] .pending-edge-layer-dashed {
+  -webkit-mask-image: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent calc(var(--pending-edge-progress) - 8%),
+    #000 calc(var(--pending-edge-progress) + 8%),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    105deg,
+    transparent 0%,
+    transparent calc(var(--pending-edge-progress) - 8%),
+    #000 calc(var(--pending-edge-progress) + 8%),
+    #000 100%
+  );
+}
+
+.pending-edge-layer-solid {
+  border: 1px solid var(--pending-edge-solid-color);
+  -webkit-mask-image: linear-gradient(
+    105deg,
+    #000 0%,
+    #000 calc(var(--pending-edge-progress) - 8%),
+    transparent calc(var(--pending-edge-progress) + 8%),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    105deg,
+    #000 0%,
+    #000 calc(var(--pending-edge-progress) - 8%),
+    transparent calc(var(--pending-edge-progress) + 8%),
+    transparent 100%
+  );
+}
+
+.pending-edge-layer-sheen {
+  border: 1px solid var(--pending-edge-sheen-color);
+  -webkit-mask-image: linear-gradient(
+    105deg,
+    transparent calc(var(--pending-edge-progress) - 18%),
+    #000 var(--pending-edge-progress),
+    transparent calc(var(--pending-edge-progress) + 18%)
+  );
+  mask-image: linear-gradient(
+    105deg,
+    transparent calc(var(--pending-edge-progress) - 18%),
+    #000 var(--pending-edge-progress),
+    transparent calc(var(--pending-edge-progress) + 18%)
+  );
+  animation: pending-edge-sheen-opacity 460ms ease-out forwards;
+}
+
+@keyframes pending-edge-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes pending-edge-seal {
+  from {
+    --pending-edge-progress: -20%;
+  }
+  to {
+    --pending-edge-progress: 120%;
+  }
+}
+
+@keyframes pending-edge-sheen-opacity {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes pending-edge-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes pending-edge-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .thread-composer-surface {
@@ -1256,12 +1498,58 @@
 
 @media (prefers-reduced-motion: reduce) {
   .thread-composer-surface { transition: var(--theme-paint-transition, none); }
+  .pending-edge-overlay[data-pending-edge-overlay="pending"] .pending-edge-layer-dashed {
+    border-color: hsl(var(--muted-foreground) / 0.30);
+    animation: none;
+  }
+  .pending-edge-overlay[data-pending-edge-overlay="sealing"] { animation: none; }
+  .pending-edge-overlay[data-pending-edge-overlay="sealing"] .pending-edge-layer-dashed {
+    -webkit-mask-image: none;
+    mask-image: none;
+    animation: pending-edge-fade-out 160ms ease-out forwards;
+  }
+  .pending-edge-layer-solid {
+    -webkit-mask-image: none;
+    mask-image: none;
+    animation: pending-edge-fade-in 160ms ease-out forwards;
+  }
+  .pending-edge-layer-sheen { display: none; }
 }
 
 @media (forced-colors: active) {
   .thread-composer-surface, .context-inspector-surface, .user-message-surface, .side-panel-surface { outline: 1px solid CanvasText; }
+  .user-message-surface-dashed { outline-style: dashed; }
+  .user-message-collapsible-masked {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  [data-user-message-toggle] {
+    border: 1px solid ButtonBorder;
+  }
+  .user-message-stack-sheet {
+    border-color: CanvasText;
+  }
+  .pending-edge-overlay { display: none; }
+  :has(> .pending-edge-overlay[data-solid-tone="card"][data-pending-edge-overlay="pending"]) {
+    border-color: CanvasText;
+    border-style: dashed;
+  }
+  .pending-edge-overlay[data-solid-tone="media"][data-pending-edge-overlay="pending"] {
+    display: block;
+    & .pending-edge-layer-dashed {
+      border-color: CanvasText;
+      animation: none;
+    }
+  }
   .thread-composer-surface:focus-within { outline: 2px solid Highlight; }
-  [data-keyboard-focus] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+:root[data-focus-modality="pointer"] :focus-visible:not(
+  textarea,
+  [contenteditable],
+  input:not([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="image"])
+) {
+  outline: none;
 }
 
 .thread-composer-footer-actions {
@@ -1474,7 +1762,7 @@
 }
 
 @media (forced-colors: active) {
-  [data-workbench-move-handle]:focus-visible {
+  :where(:root:not([data-focus-modality="pointer"])) [data-workbench-move-handle]:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 2px;
   }
@@ -1634,35 +1922,6 @@
         transition: flex-grow 220ms ease-out;
       }
     }
-  }
-  .automation-calendar-grid { display: none; }
-  .automation-calendar-agenda { display: block; }
-  @container automations (min-width: 44rem) {
-    .automation-calendar-grid { display: block; }
-    .automation-calendar-agenda { display: none; }
-    .automation-calendar-weekdays {
-      display: grid;
-      grid-template-columns: repeat(7, minmax(0, 1fr));
-    }
-    .automation-calendar-weekdays > div {
-      padding: 8px 10px;
-      color: hsl(var(--muted-foreground));
-      font-size: 10px;
-      line-height: 16px;
-      text-align: end;
-    }
-    .automation-calendar-month {
-      display: grid;
-      grid-template-columns: repeat(7, minmax(0, 1fr));
-    }
-    .automation-calendar-day {
-      min-block-size: 112px;
-      min-inline-size: 0;
-      border-inline-end: 1px solid hsl(var(--border) / 0.55);
-      border-block-end: 1px solid hsl(var(--border) / 0.55);
-    }
-    .automation-calendar-day:nth-child(7n) { border-inline-end: 0; }
-    .automation-calendar-day:nth-last-child(-n + 7) { border-block-end: 0; }
   }
   .settings-stack > :not([hidden]) ~ :not([hidden]) {
     margin-block-start: var(--settings-module-gap, 20px);
@@ -1962,7 +2221,7 @@ html[data-custom-background] .markdown-inline-code {
 html[data-custom-background] .thread-history-status {
   --thread-history-background: hsl(var(--background) / 0.65);
 }
-html[data-custom-background] [data-testid="file-edit-diff"] {
+html[data-custom-background] .file-edit-diff-surface {
   background-color: hsl(var(--background) / 0.78);
   backdrop-filter: blur(12px);
 }
@@ -1976,6 +2235,14 @@ html[data-custom-background] .context-inspector-surface,
 html[data-custom-background] .side-panel-surface {
   background-color: hsl(var(--settings-surface) / 0.78);
   backdrop-filter: blur(12px);
+}
+html[data-custom-background] .user-message-stack:not([data-temporary="true"]) .user-message-stack-sheet-first {
+  background-color: hsl(var(--settings-surface) / 0.56);
+  backdrop-filter: blur(10px);
+}
+html[data-custom-background] .user-message-stack:not([data-temporary="true"]) .user-message-stack-sheet-second {
+  background-color: hsl(var(--settings-surface) / 0.38);
+  backdrop-filter: blur(10px);
 }
 html[data-custom-background] aside.bg-settings-surface {
   background-color: hsl(var(--settings-surface) / 0.65);
