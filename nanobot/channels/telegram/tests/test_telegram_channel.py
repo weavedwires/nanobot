@@ -3503,3 +3503,68 @@ def test_site_button_honours_mini_app_origin() -> None:
     )
     markup = channel._build_keyboard([], [{"url": "https://s.d.agent.wwire.su/?t=abc", "label": "Сайт"}])
     assert markup.inline_keyboard[0][0].web_app.url == "https://mini.example/?t=abc"
+
+
+@pytest.mark.asyncio
+async def test_progress_narration_sends_without_notification_sound() -> None:
+    """Reasoning, pre-tool thoughts and tool hints must not ping."""
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"], rich_messages=False),
+        MessageBus(),
+    )
+    app = _install_ready_app(channel)
+
+    hint = outbound_message_for_event(
+        channel="telegram",
+        chat_id="123",
+        event=ProgressEvent(content="> 🔧 exec: ls", tool_hint=True),
+    )
+    thought = outbound_message_for_event(
+        channel="telegram",
+        chat_id="123",
+        event=ProgressEvent(content="Сейчас посмотрю логи"),
+    )
+    await channel.send(hint)
+    await channel.send(thought)
+
+    assert [msg.get("disable_notification") for msg in app.bot.sent_messages] == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_answer_and_interim_message_keep_notification_sound() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"], rich_messages=False),
+        MessageBus(),
+    )
+    app = _install_ready_app(channel)
+
+    await channel.send(OutboundMessage(channel="telegram", chat_id="123", content="Готово 🐈"))
+
+    assert "disable_notification" not in app.bot.sent_messages[0]
+
+
+@pytest.mark.asyncio
+async def test_silent_rich_message_carries_disable_notification() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"], rich_messages=True),
+        MessageBus(),
+    )
+    app = _install_ready_app(channel)
+    payloads: list[dict] = []
+
+    async def do_api_request(method: str, api_kwargs: dict):
+        payloads.append({"method": method, **api_kwargs})
+        return SimpleNamespace(message_id=1)
+
+    app.bot.do_api_request = do_api_request
+
+    await channel.send(
+        outbound_message_for_event(
+            channel="telegram",
+            chat_id="123",
+            event=ProgressEvent(content="думаю вслух"),
+        )
+    )
+
+    assert payloads[0]["method"] == "sendRichMessage"
+    assert payloads[0]["disable_notification"] is True

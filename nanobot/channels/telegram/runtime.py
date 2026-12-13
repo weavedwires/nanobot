@@ -1023,6 +1023,8 @@ class TelegramChannel(BaseChannel):
         reply_params: ReplyParameters | dict[str, int | bool] | None = None,
         thread_kwargs: dict[str, int] | None = None,
         reply_markup: InlineKeyboardMarkup | None = None,
+        *,
+        disable_notification: bool = False,
     ) -> bool:
         if not self._app:
             return False
@@ -1031,6 +1033,8 @@ class TelegramChannel(BaseChannel):
             "chat_id": chat_id,
             "rich_message": self._rich_message_payload(content),
         }
+        if disable_notification:
+            payload["disable_notification"] = True
         if reply_params is not None:
             # sendRichMessage uses reply_parameters (object), not reply_to_message_id.
             if hasattr(reply_params, "message_id"):
@@ -1170,6 +1174,16 @@ class TelegramChannel(BaseChannel):
         buf.message_id = sent.message_id
         buf.draft_id = None
 
+    @staticmethod
+    def _is_silent_progress(event: ProgressEvent | None) -> bool:
+        """Narration is not an answer, so it is delivered without a sound.
+
+        Reasoning, pre-tool thoughts and tool hints arrive several times per
+        turn; one notification per line turns a working turn into an alarm.
+        Answers, streamed text and explicit interim messages keep their sound.
+        """
+        return event is not None
+
     def should_retry_send_error(self, error: Exception) -> bool:
         # Per-part API retries belong to this adapter. Whole-message replay is safe
         # only before submission; otherwise it may duplicate a successful prefix.
@@ -1186,6 +1200,7 @@ class TelegramChannel(BaseChannel):
             raise ChannelNotReadyError("Telegram bot not running")
 
         progress_event = msg.event if isinstance(msg.event, ProgressEvent) else None
+        silent = self._is_silent_progress(progress_event)
 
         guest_open = self._guest_pending(msg.chat_id) is not None
         if guest_open:
@@ -1314,6 +1329,7 @@ class TelegramChannel(BaseChannel):
             ):
                 rich_ok = await self._try_send_rich(
                     chat_id, text, reply_params, thread_kwargs, reply_markup,
+                    disable_notification=silent,
                 )
                 if rich_ok:
                     return
@@ -1326,6 +1342,7 @@ class TelegramChannel(BaseChannel):
                     chat_id, chunk, reply_params, thread_kwargs,
                     render_as_blockquote=render_as_blockquote,
                     reply_markup=reply_markup if is_last else None,
+                    disable_notification=silent,
                 )
                 if sent_id is not None:
                     last_message_id = sent_id
@@ -1373,8 +1390,13 @@ class TelegramChannel(BaseChannel):
         thread_kwargs: dict[str, int] | None = None,
         render_as_blockquote: bool = False,
         reply_markup: InlineKeyboardMarkup | None = None,
+        *,
+        disable_notification: bool = False,
     ) -> int | None:
         app = self._require_app()
+        quiet_kwargs: dict[str, bool] = (
+            {"disable_notification": True} if disable_notification else {}
+        )
         try:
             html = _tool_hint_to_telegram_blockquote(text) if render_as_blockquote else _markdown_to_telegram_html(text)
             sent = await self._call_with_retry(
@@ -1382,6 +1404,7 @@ class TelegramChannel(BaseChannel):
                 chat_id=chat_id, text=html, parse_mode="HTML",
                 reply_parameters=reply_params,
                 reply_markup=reply_markup,
+                **quiet_kwargs,
                 **(thread_kwargs or {}),
             )
             return getattr(sent, "message_id", None)
@@ -1394,6 +1417,7 @@ class TelegramChannel(BaseChannel):
                     text=text,
                     reply_parameters=reply_params,
                     reply_markup=reply_markup,
+                    **quiet_kwargs,
                     **(thread_kwargs or {}),
                 )
                 return getattr(sent, "message_id", None)
