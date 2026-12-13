@@ -2307,7 +2307,7 @@ export function ThreadComposer({
       </div>
       {workspaceControl || mobileWorkspaceControls && accessControl || usageInMeta && usageControl ? (
         <div className={cn(
-          "thread-composer-meta mx-auto mt-1 flex w-full min-w-0 items-center gap-x-2 pr-2 sm:pr-3",
+          "thread-composer-meta mx-auto mt-0.5 flex w-full min-w-0 items-center gap-x-2 pr-2 sm:pr-3 sm:mt-1",
           mobileWorkspaceControls ? "flex-nowrap gap-x-1 pr-0" : "flex-wrap gap-y-1",
           isHero ? "max-w-[58rem]" : "max-w-[49.5rem]",
           paletteBeside && "col-start-1 row-start-2",
@@ -2316,7 +2316,7 @@ export function ThreadComposer({
             {workspaceControl}
           </div>
           {usageInMeta && usageControl || mobileWorkspaceControls && accessControl ? (
-            <div className={cn("ml-auto flex shrink-0 items-center gap-1", mobileWorkspaceControls && "h-11 max-w-[calc(100%-3rem)]")}>
+            <div className={cn("ml-auto flex shrink-0 items-center gap-1", mobileWorkspaceControls && "h-8 max-w-[calc(100%-3rem)]")}>
               {usageInMeta ? usageControl : null}
               {mobileWorkspaceControls ? accessControl : null}
             </div>
