@@ -277,7 +277,7 @@ class SitePreviewServer:
         scheme, host, port = parse_target(self._target)
         return f"{scheme}://{host}:{port}"
 
-    def _ssl_context(self) -> ssl.SSLContext | None:
+    def _ssl_context(self) -> ssl.SSLContext:
         # Any hop may turn out to be TLS: a plain-http target often redirects to
         # its own https port, and loopback certificates are self-signed.
         if self._insecure_ssl is None:
@@ -417,11 +417,10 @@ class SitePreviewServer:
         try:
             query = self._upstream_query(request.query_string)
             target = f"{scheme}://{host}:{port}{request.path}" + (f"?{query}" if query else "")
-            upstream = await self._session.ws_connect(
+            upstream: aiohttp.ClientWebSocketResponse = await self._session.ws_connect(
                 target,
                 headers={"Host": f"{host}:{port}", "Origin": self._target_origin()},
                 ssl=self._ssl_context(),
-                timeout=aiohttp.ClientWSTimeout(ws_close=30.0),
             )
         except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
             await client.close()

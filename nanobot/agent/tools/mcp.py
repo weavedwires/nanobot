@@ -95,6 +95,8 @@ async def _close_mcp_connection(name: str, connection: MCPConnection) -> None:
 
 
 async def _close_mcp_connections(connections: Mapping[str, MCPConnection]) -> None:
+    """Close task-owned MCP connections (subagents call this on cleanup)."""
+
     cancellation: asyncio.CancelledError | None = None
     for name, connection in connections.items():
         try:
@@ -103,6 +105,11 @@ async def _close_mcp_connections(connections: Mapping[str, MCPConnection]) -> No
             cancellation = cancellation or exc
     if cancellation is not None:
         raise cancellation
+
+
+async def close_mcp_connections(connections: Mapping[str, MCPConnection]) -> None:
+    """Public wrapper for callers outside this module (subagent cleanup)."""
+    await _close_mcp_connections(connections)
 
 
 class _OwnedMCPConnection:

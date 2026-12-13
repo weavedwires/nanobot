@@ -294,7 +294,6 @@ class ProviderConfig(Base):
     extra_body: dict[str, Any] | None = None  # Extra provider request fields; shape depends on provider/API surface
     extra_query: dict[str, str] | None = None  # Extra query params (e.g. api-version for Azure-style gateways)
     use_proxy: bool = False
-    thinking_style: str | None = None
     proxy: str | None = Field(
         default=None,
         exclude_if=lambda value: value is None,

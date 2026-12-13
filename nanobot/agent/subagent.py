@@ -343,15 +343,14 @@ class SubagentManager:
         """Release task-owned processes and MCP connections."""
         closed = 0
         try:
-            if self._exec_session_manager is not None:
-                closed = await self._exec_session_manager.terminate_by_owner(record.session.key)
+            closed = await self._exec_session_manager.terminate_by_owner(record.session.key)
         finally:
             connections = dict(record.mcp_connections)
             record.mcp_connections.clear()
             if connections:
-                from nanobot.agent.tools.mcp import _close_mcp_connections
+                from nanobot.agent.tools.mcp import close_mcp_connections
 
-                await _close_mcp_connections(connections)
+                await close_mcp_connections(connections)
         return closed
 
     def _cleanup_done(self, record: _SubagentTask, task: asyncio.Task[int]) -> None:

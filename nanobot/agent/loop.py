@@ -305,9 +305,9 @@ class AgentLoop:
 
     def __init__(
         self, *, bus: MessageBus, context_builder: ContextBuilder, runtime_resolver: ModelRuntimeResolver,
-        session_manager: SessionManager | None = None, tool_registry: ToolRegistry | None = None,
-        settings: AgentDefaults | None = None, tools_config: ToolsConfig | None = None,
-        network_config: NetworkConfig | None = None,
+        session_manager: SessionManager, tool_registry: ToolRegistry,
+        settings: AgentDefaults, tools_config: ToolsConfig,
+        network_config: NetworkConfig,
         cron_service: CronService | None = None,
         restrict_to_workspace: bool = False,
         mcp_provider: "MCPProvider | None" = None,
@@ -732,8 +732,6 @@ class AgentLoop:
         if runtime is not None and runtime.model_preset:
             return runtime.model_preset
         session = ctx.session
-        if session is None:
-            return self.model_preset
         try:
             return SessionModelPreset.from_metadata(session.metadata).base_preset or self.model_preset
         except Exception:

@@ -460,13 +460,13 @@ export class ThreadMotionCoordinator {
       }
       return;
     }
-    const tailGap = geometry.maxScrollTop - geometry.scrollTop;
+    const tailGap = geometry.contentEndTop - geometry.scrollTop;
     if (this.tailFollow && (this.mode === "reading-prompt" || this.mode === "idle")
       && tailGap > GEOMETRY_EPSILON_PX) {
       // A reply longer than the viewport moves the reader past the prompt; the
       // prompt must not reclaim the viewport when its own layout reflows later.
       if (this.mode === "reading-prompt") this.promptAnchorReleased = true;
-      this.camera.jumpTo(geometry.maxScrollTop);
+      this.camera.jumpTo(geometry.contentEndTop);
       return;
     }
     if (this.promptAnchorReleased) return;

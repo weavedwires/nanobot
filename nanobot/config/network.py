@@ -73,10 +73,11 @@ class NetworkConfig(Base):
         """Resolve a provider proxy: an explicit per-provider URL beats the shared one."""
         if provider_config is None:
             return None
-        explicit = getattr(provider_config, "proxy", None)
+        section = cast(Any, provider_config)
+        explicit = getattr(section, "proxy", None)
         if explicit:
             return self.normalize_proxy(explicit)
-        return self.resolve_proxy(provider_config.use_proxy)
+        return self.resolve_proxy(bool(section.use_proxy))
 
 
 

@@ -186,7 +186,5 @@ class SubagentTool(Tool):
             ),
             mcp_shared=[str(name).strip() for name in (mcp or []) if str(name).strip()],
             mcp_fresh=[str(name).strip() for name in (mcp_fresh or []) if str(name).strip()],
-            mcp_adhoc=[
-                dict(payload) for payload in (mcp_new or []) if isinstance(payload, dict)
-            ],
+            mcp_adhoc=[dict(payload) for payload in (mcp_new or [])],
         )

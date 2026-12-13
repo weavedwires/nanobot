@@ -462,7 +462,7 @@ class _StreamBuf:
     inline_message_id: str | None = None
 
 
-class _GuestMessageHandler(BaseHandler):
+class _GuestMessageHandler(BaseHandler[Update, ContextTypes.DEFAULT_TYPE]):
     """Dispatch Bot API 10.0 ``guest_message`` updates only.
 
     ``MessageHandler`` cannot be used: guest updates carry no ``message`` field,
@@ -1361,7 +1361,11 @@ class TelegramChannel(BaseChannel):
         if msg.content and msg.content != "[empty message]":
             render_as_blockquote = bool(progress_event and progress_event.tool_hint)
             buttons = cast(list[list[str]], getattr(msg, "buttons", None) or [])
-            site_links = [item for item in (msg.metadata or {}).get("site_links", []) if isinstance(item, dict)]
+            site_links: list[dict[str, Any]] = [
+                dict(cast("dict[str, Any]", item))
+                for item in cast("list[Any]", (msg.metadata or {}).get("site_links") or [])
+                if isinstance(item, dict)
+            ]
             reply_markup = self._build_keyboard(buttons, site_links) if (buttons or site_links) else None
             text = msg.content
             if msg.metadata.get("render_as") == "text":
@@ -1369,7 +1373,7 @@ class TelegramChannel(BaseChannel):
             if buttons and reply_markup is None:
                 text = f"{text}\n\n{self._buttons_as_text(buttons)}"
             if site_links and reply_markup is None:
-                bare = [item.get("url", "") for item in site_links if item.get("url")]
+                bare = [str(item.get("url")) for item in site_links if item.get("url")]
                 if bare:
                     text = f"{text}\n\n" + "\n".join(bare)
 

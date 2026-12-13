@@ -411,7 +411,7 @@ class ContextBuilder:
                 continue
             raw = p.read_bytes()
             mime = detect_audio_mime(raw) or mimetypes.guess_type(path)[0]
-            if not is_native_audio_mime(mime) or len(raw) > NATIVE_AUDIO_MAX_BYTES:
+            if mime is None or not is_native_audio_mime(mime) or len(raw) > NATIVE_AUDIO_MAX_BYTES:
                 continue
             media_blocks.extend(build_audio_content_blocks(raw, mime, str(p)))
 
