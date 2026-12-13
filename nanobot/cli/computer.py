@@ -6,7 +6,7 @@ import json
 import socket
 import sys
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
 
@@ -14,11 +14,17 @@ from nanobot.computer.config import (
     CONFIG_FILENAME,
     DEFAULT_LISTEN,
     DEFAULT_PORT,
+    ComputerConfig,
     ComputerConfigError,
+    ConnectionType,
+    SshMode,
     config_path,
     init_config,
     load_config,
 )
+
+if TYPE_CHECKING:
+    from nanobot.config.schema import Config as AgentConfig
 
 app = typer.Typer(help="Serve this machine's file and shell tools to a nanobot agent.")
 host_app = typer.Typer(help="This machine: its config, service and ssh roles.")
@@ -34,25 +40,23 @@ def _fail(message: str) -> NoReturn:
     raise typer.Exit(code=2)
 
 
-def _agent_snippet(config, name: str) -> str:
+def _agent_snippet(config: ComputerConfig, name: str) -> str:
     conn = config.connection
     scheme = "https" if conn.type == "https" or conn.tls.enabled else "http"
     host = "127.0.0.1" if conn.listen in {"0.0.0.0", "::"} else conn.listen
-    payload: dict[str, object] = {
-        "timeout": 10,
-        "connection": {
-            "type": conn.type,
-            "token": "" if conn.type in {"ssh", "stdio"} else config.token,
-            "url": "" if conn.type == "ssh" else f"{scheme}://{host}:{conn.port}",
-        },
+    connection: dict[str, Any] = {
+        "type": conn.type,
+        "token": "" if conn.type == "ssh" else config.token,
+        "url": "" if conn.type == "ssh" else f"{scheme}://{host}:{conn.port}",
     }
     if conn.type == "ssh":
-        payload["connection"]["mode"] = "connect" if conn.ssh.mode == "listen" else "listen"
+        connection["mode"] = "connect" if conn.ssh.mode == "listen" else "listen"
+    payload: dict[str, Any] = {"timeout": 10, "connection": connection}
     return json.dumps({"tools": {"computers": {name: payload}}}, indent=2)
 
 
-def _write(kind: str, path: Path | None, listen: str, port: int, workspace: str | None,
-           force: bool, ssh_mode: str | None = None) -> None:
+def _write(kind: ConnectionType, path: Path | None, listen: str, port: int,
+           workspace: str | None, force: bool, ssh_mode: SshMode | None = None) -> None:
     try:
         target, config = init_config(
             path, listen=listen, port=port, workspace=workspace,
@@ -325,13 +329,13 @@ def _agent_config_path(path: str | None) -> Path:
     return Path(path).expanduser() if path else get_config_path()
 
 
-def _load_agent(path: str | None):
+def _load_agent(path: str | None) -> AgentConfig:
     from nanobot.config.loader import load_config as load_agent_config
 
     return load_agent_config(_agent_config_path(path))
 
 
-def _save_agent(config, path: str | None) -> Path:
+def _save_agent(config: AgentConfig, path: str | None) -> Path:
     from nanobot.config.loader import save_config as save_agent_config
 
     target = _agent_config_path(path)
@@ -339,7 +343,8 @@ def _save_agent(config, path: str | None) -> Path:
     return target
 
 
-def _add(name: str, path: str | None, connection: dict, timeout: float, notify_interval: float) -> None:
+def _add(name: str, path: str | None, connection: dict[str, Any], timeout: float,
+         notify_interval: float) -> None:
     from nanobot.config.schema import ComputerConnectionConfig, ComputerTargetConfig
 
     config = _load_agent(path)

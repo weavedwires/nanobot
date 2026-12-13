@@ -11,7 +11,7 @@ import os
 import secrets
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 DEFAULT_LISTEN = "127.0.0.1"
 DEFAULT_PORT = 8380
@@ -46,11 +46,10 @@ class SshConfig:
 
     mode: SshMode | None = None
     listen_port: int = 22  # listen: sshd port on this side
-    socket: str = ""  # listen on the bot: unix socket the bridge exposes the channel on
     command: list[str] = field(default_factory=list)  # connect: what to run on the peer
-    host: str = ""  # connect: peer address
-    user: str = ""  # connect: peer login
-    port: int = 22  # connect: ssh port on the peer
+    host: str = ""  # connect: peer address or ssh config alias
+    user: str = ""  # connect: peer login; empty = from the ssh config
+    port: int = 0  # connect: ssh port; 0 = from the ssh config
     identity_file: str = ""  # connect: optional key
     options: list[str] = field(default_factory=list)
 
@@ -149,45 +148,68 @@ def _as_bool(value: object) -> bool:
     return bool(value)
 
 
+def _as_mapping(value: object) -> dict[str, object]:
+    return cast(dict[str, object], value) if isinstance(value, dict) else {}
+
+
+def _as_text(value: object, default: str = "") -> str:
+    return str(value) if value not in (None, "") else default
+
+
+def _as_int(value: object, default: int) -> int:
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_text_list(value: object) -> list[str]:
+    return [str(item) for item in cast(list[object], value)] if isinstance(value, list) else []
+
+
 def load_config(path: str | Path | None = None) -> ComputerConfig:
     target = config_path(path)
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
+        parsed: object = json.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ComputerConfigError(
             f"no computer config at {target}: run `nanobot computer init`"
         ) from exc
     except json.JSONDecodeError as exc:
         raise ComputerConfigError(f"{target} is not valid JSON: {exc}") from exc
-    if not isinstance(raw, dict):
+    if not isinstance(parsed, dict):
         raise ComputerConfigError(f"{target} must contain a JSON object")
 
-    conn_raw = raw.get("connection") or {}
-    if not isinstance(conn_raw, dict):
+    raw = cast(dict[str, object], parsed)
+    connection_raw = raw.get("connection")
+    if connection_raw is not None and not isinstance(connection_raw, dict):
         raise ComputerConfigError("connection must be a JSON object")
-    tls_raw = conn_raw.get("tls") or {}
+    conn = cast(dict[str, object], connection_raw) if isinstance(connection_raw, dict) else {}
+    ssh = _as_mapping(conn.get("ssh"))
+    tls = _as_mapping(conn.get("tls"))
+
+    mode_value = ssh.get("mode")
     config = ComputerConfig(
-        token=str(raw.get("token", "")),
-        workspace=str(raw.get("workspace") or Path.home()),
+        token=_as_text(raw.get("token")),
+        workspace=_as_text(raw.get("workspace")) or str(Path.home()),
         connection=ConnectionConfig(
-            type=str(conn_raw.get("type", "http")),  # type: ignore[arg-type]
-            listen=str(conn_raw.get("listen", DEFAULT_LISTEN)),
-            port=int(conn_raw.get("port", DEFAULT_PORT)),
+            type=cast(ConnectionType, _as_text(conn.get("type"), "http")),
+            listen=_as_text(conn.get("listen"), DEFAULT_LISTEN),
+            port=_as_int(conn.get("port"), DEFAULT_PORT),
             ssh=SshConfig(
-                mode=(str(conn_raw["ssh"].get("mode")) if isinstance(conn_raw.get("ssh"), dict) and conn_raw["ssh"].get("mode") else None),
-                listen_port=int((conn_raw.get("ssh") or {}).get("listen_port", 22)),
-                socket=str((conn_raw.get("ssh") or {}).get("socket", "")),
-                command=[str(item) for item in ((conn_raw.get("ssh") or {}).get("command") or [])],
-                host=str((conn_raw.get("ssh") or {}).get("host", "")),
-                user=str((conn_raw.get("ssh") or {}).get("user", "")),
-                port=int((conn_raw.get("ssh") or {}).get("port", 22)),
-                identity_file=str((conn_raw.get("ssh") or {}).get("identity_file", "")),
-                options=[str(item) for item in ((conn_raw.get("ssh") or {}).get("options") or [])],
+                mode=cast("SshMode | None", str(mode_value)) if mode_value else None,
+                listen_port=_as_int(ssh.get("listen_port"), 22),
+                command=_as_text_list(ssh.get("command")),
+                host=_as_text(ssh.get("host")),
+                user=_as_text(ssh.get("user")),
+                port=_as_int(ssh.get("port"), 0),
+                identity_file=_as_text(ssh.get("identity_file")),
+                options=_as_text_list(ssh.get("options")),
             ),
             tls=TlsConfig(
-                enabled=_as_bool(tls_raw.get("enabled", False)),
-                certfile=str(tls_raw.get("certfile", "")),
-                keyfile=str(tls_raw.get("keyfile", "")),
+                enabled=_as_bool(tls.get("enabled")),
+                certfile=_as_text(tls.get("certfile")),
+                keyfile=_as_text(tls.get("keyfile")),
             ),
         ),
     )

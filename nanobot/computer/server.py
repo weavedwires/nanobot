@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import secrets
 import shutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -127,7 +127,7 @@ def build_app(config: ComputerConfig) -> Starlette:
         await session_manager.handle_request(scope, receive, send)
 
     @asynccontextmanager
-    async def lifespan(_: Starlette) -> AsyncIterator[None]:
+    async def lifespan(_: Starlette) -> AsyncGenerator[None, None]:
         async with session_manager.run():
             yield
 

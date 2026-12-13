@@ -6,7 +6,10 @@ import asyncio
 import contextlib
 import shutil
 from dataclasses import dataclass, field
-from typing import Any
+from functools import partial
+from typing import Any, cast
+
+from mcp import ClientSession, types
 
 from nanobot.config.schema import ComputerConnectionConfig, ComputerTargetConfig
 
@@ -16,36 +19,46 @@ class ComputerUnreachableError(RuntimeError):
 
 
 def _root_cause(exc: BaseException) -> str:
-    """Unwrap task-group/exception-group noise down to the first real transport error."""
+    """Unwrap the first real transport error out of task-group noise."""
     seen: set[int] = set()
     current: BaseException = exc
     while True:
         if id(current) in seen:
             return type(exc).__name__
         seen.add(id(current))
-        inner = getattr(current, "exceptions", None)
-        if isinstance(inner, tuple) and inner:
-            current = inner[0]
-            continue
-        cause = current.__cause__ or current.__context__
-        if cause is not None and cause is not current:
-            current = cause
-            continue
-        return f"{type(current).__name__}: {current}" if str(current) else type(current).__name__
+        nested: BaseException | None = None
+        grouped = cast("tuple[BaseException, ...] | None", getattr(current, "exceptions", None))
+        if grouped:
+            nested = grouped[0]
+        if nested is None:
+            cause: BaseException | None = current.__cause__ or current.__context__
+            if cause is not None and cause is not current:
+                nested = cause
+        if nested is None:
+            text = str(current)
+            return f"{type(current).__name__}: {text}" if text else type(current).__name__
+        current = nested
 
 
-def _flatten(result: Any) -> str:
+def _flatten(result: types.CallToolResult) -> str:
     parts: list[str] = []
-    for item in getattr(result, "content", None) or []:
-        kind = getattr(item, "type", "")
-        if kind == "text":
-            parts.append(str(getattr(item, "text", "")))
+    for item in result.content:
+        if isinstance(item, types.TextContent):
+            parts.append(item.text)
         else:
-            parts.append(f"[{kind} content]")
+            parts.append(f"[{item.type} content]")
     text = "\n".join(part for part in parts if part)
-    if getattr(result, "isError", False):
-        return f"[remote error] {text}"
-    return text
+    return f"[remote error] {text}" if result.isError else text
+
+
+async def _list_tools(session: ClientSession) -> types.ListToolsResult:
+    return await session.list_tools()
+
+
+async def _call_tool(
+    session: ClientSession, tool: str, arguments: dict[str, Any]
+) -> types.CallToolResult:
+    return await session.call_tool(tool, arguments)
 
 
 @dataclass
@@ -171,7 +184,7 @@ class RemoteComputer:
             raise ComputerUnreachableError(problem)
         if self.connection.type == "ssh":
             try:
-                await self._stdio_call(lambda session: session.list_tools(), self.timeout)
+                await self._stdio_call(_list_tools, self.timeout)
                 return
             except Exception as exc:  # noqa: BLE001 - any failure means "not reachable"
                 raise ComputerUnreachableError(f"{self.name}: {_root_cause(exc)}") from exc
@@ -191,7 +204,7 @@ class RemoteComputer:
         try:
             if self.connection.type == "ssh":
                 result = await self._stdio_call(
-                    lambda session: session.call_tool(tool, dict(arguments)),
+                    partial(_call_tool, tool=tool, arguments=dict(arguments)),
                     max(self.timeout, 60.0),
                 )
                 return _flatten(result)

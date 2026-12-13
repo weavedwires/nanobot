@@ -82,10 +82,10 @@ class ChangeComputerTool(Tool):
         )
         return RuntimeContextBlock(source="computer", content=f"Current computer: {active}. {details}")
 
-    async def execute(self, computer: str = "") -> Any:
+    async def execute(self, **kwargs: Any) -> Any:
         ctx = current_request_context()
         session_key = ctx.session_key if ctx else None
-        wanted = str(computer or "").strip()
+        wanted = str(kwargs.get("computer") or "").strip()
         if not wanted:
             return ToolResult(f"computer: {state.active(session_key)}")
         if wanted == LOCAL:
@@ -131,10 +131,6 @@ class ComputerRoutedTool(Tool):
     @property
     def concurrency_safe(self) -> bool:
         return False
-
-    @property
-    def config_key(self) -> str:
-        return self._local.config_key
 
     async def execute(self, **kwargs: Any) -> Any:
         ctx = current_request_context()

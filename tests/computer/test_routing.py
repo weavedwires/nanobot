@@ -134,9 +134,9 @@ def test_change_computer_switches_to_a_reachable_machine() -> None:
     tool = _change(True)
     with _ctx("s3"):
         try:
-            assert _run(tool.execute("box")) == "computer: box"
+            assert _run(tool.execute(computer="box")) == "computer: box"
             assert state.active("s3") == "box"
-            assert _run(tool.execute("local")) == "computer: local"
+            assert _run(tool.execute(computer="local")) == "computer: local"
             assert state.active("s3") == "local"
         finally:
             state.clear("s3")
@@ -146,7 +146,7 @@ def test_change_computer_refuses_an_offline_machine_and_keeps_local() -> None:
     tool = _change(False)
     with _ctx("s4"):
         try:
-            result = _run(tool.execute("box"))
+            result = _run(tool.execute(computer="box"))
             assert "cannot switch to box" in result
             assert "do not retry" in result
             assert state.active("s4") == "local"

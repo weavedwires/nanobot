@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import os
 import sys
 from pathlib import Path
+from typing import cast
 
 from nanobot.computer.socket_path import default_socket_path
 
@@ -29,7 +31,7 @@ async def _read_channel(queue: asyncio.Queue[bytes]) -> None:
     """Read the ssh channel until it closes."""
     loop = asyncio.get_running_loop()
     while True:
-        chunk = await loop.run_in_executor(None, sys.stdin.buffer.read1, CHUNK)
+        chunk = await loop.run_in_executor(None, cast(io.BufferedReader, sys.stdin.buffer).read1, CHUNK)
         if not chunk:
             await queue.put(b"")
             return
@@ -120,7 +122,7 @@ async def _attach(socket_path: Path) -> None:
 async def _stdin_to(writer: asyncio.StreamWriter) -> None:
     loop = asyncio.get_running_loop()
     while True:
-        chunk = await loop.run_in_executor(None, sys.stdin.buffer.read1, CHUNK)
+        chunk = await loop.run_in_executor(None, cast(io.BufferedReader, sys.stdin.buffer).read1, CHUNK)
         if not chunk:
             with contextlib.suppress(Exception):
                 writer.write_eof()
