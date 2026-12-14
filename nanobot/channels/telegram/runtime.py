@@ -722,6 +722,47 @@ class TelegramChannel(BaseChannel):
         return sid in allow_list or username in allow_list
 
     @staticmethod
+    def _topic_thread_id_from_session_key(session_key: str | None) -> int | None:
+        """Forum topic this session stands for, or None for a plain chat."""
+        parts = (session_key or "").split(":")
+        if len(parts) != 4 or parts[0] != "telegram" or parts[2] != "topic":
+            return None
+        try:
+            return int(parts[3])
+        except ValueError:
+            return None
+
+    async def apply_session_title(
+        self,
+        *,
+        chat_id: str,
+        session_key: str | None,
+        title: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Rename the forum topic or group behind this chat, when it has a name."""
+        app = await self._wait_for_app()
+        if app is None:
+            return "Telegram bot is not running"
+        try:
+            numeric_chat_id = int(chat_id)
+        except ValueError:
+            return "Telegram chat id is not numeric"
+        thread_id = self._topic_thread_id_from_session_key(session_key)
+        try:
+            if thread_id is not None:
+                await app.bot.edit_forum_topic(
+                    chat_id=numeric_chat_id, message_thread_id=thread_id, name=title,
+                )
+                return None
+            if numeric_chat_id < 0:
+                await app.bot.set_chat_title(chat_id=numeric_chat_id, title=title)
+                return None
+        except (BadRequest, TimedOut, NetworkError) as exc:
+            return f"Telegram refused the title: {exc}"
+        return "Telegram private chats have no title to rename"
+
+    @staticmethod
     def _normalize_telegram_command(content: str) -> str:
         """Map Telegram-safe command aliases back to canonical nanobot commands."""
         if not content.startswith("/"):

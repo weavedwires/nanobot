@@ -1,4 +1,4 @@
-"""Let the agent give the saved WebUI chat it is answering a short sidebar title."""
+"""Let the agent give the saved chat it is answering a short title."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def normalize_title(raw: object) -> str | None:
     ),
 )
 class RenameSessionTool(Tool):
-    """Rename the saved WebUI chat this turn belongs to."""
+    """Rename the saved chat this turn belongs to."""
 
     def __init__(self, sessions: SessionManager | None, bus: MessageBus | None = None) -> None:
         self._sessions = sessions
@@ -55,7 +55,8 @@ class RenameSessionTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Set a short title for the current saved WebUI chat, shown in its sidebar. "
+            "Set a short title for the chat this turn belongs to, shown in the WebUI sidebar. "
+            "Chats that have a name of their own (a Telegram forum topic, a group) carry it there too. "
             "Use the user's language; call it once the main task is clear."
         )
 
@@ -67,10 +68,31 @@ class RenameSessionTool(Tool):
     def create(cls, ctx: Any) -> Tool:
         return cls(ctx.sessions, getattr(ctx, "bus", None))
 
+    async def _channel_note(self, request: Any, session_key: str, title: str) -> str | None:
+        """Let the adapter that owns this chat mirror the title, if it can."""
+        manager = getattr(self._bus, "channel_manager", None) if self._bus is not None else None
+        get_channel = getattr(manager, "get_channel", None)
+        if not callable(get_channel):
+            return None
+        channel = get_channel(request.channel)
+        apply_title = getattr(channel, "apply_session_title", None)
+        if not callable(apply_title):
+            return None
+        try:
+            note = await apply_title(
+                chat_id=request.chat_id,
+                session_key=session_key,
+                title=title,
+                metadata=request.metadata,
+            )
+        except Exception as exc:
+            return f"The channel could not take the title: {exc}"
+        return note if isinstance(note, str) and note else None
+
     async def execute(self, **kwargs: Any) -> str | ToolResult:
         request = current_request_context()
-        if self._sessions is None or request is None or request.channel != "websocket":
-            return ToolResult.error("Rename is only available in a saved WebUI chat.")
+        if self._sessions is None or request is None:
+            return ToolResult.error("Rename needs a live chat session.")
         key = request.session_key
         if not key or not request.persist_session:
             return ToolResult.error("Rename needs the saved chat this turn belongs to.")
@@ -90,11 +112,14 @@ class RenameSessionTool(Tool):
             )
         except SessionConflictError:
             return ToolResult.error("The chat changed while renaming; try again.")
-        if changed and self._bus is not None:
+        if changed and self._bus is not None and request.channel == "websocket":
             await self._bus.publish_outbound(outbound_message_for_event(
                 channel=request.channel,
                 chat_id=request.chat_id,
                 event=SessionUpdatedEvent(scope="metadata"),
                 metadata=request.metadata,
             ))
-        return "Title updated." if changed else "Title unchanged."
+        if not changed:
+            return "Title unchanged."
+        note = await self._channel_note(request, key, title)
+        return f"Title updated. {note}" if note else "Title updated."

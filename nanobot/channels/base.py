@@ -72,6 +72,22 @@ class BaseChannel(ABC):
             self.logger.exception("Audio transcription failed")
             return ""
 
+    async def apply_session_title(
+        self,
+        *,
+        chat_id: str,
+        session_key: str | None,
+        title: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Reflect a renamed session in the channel's own UI.
+
+        The base contract does nothing: a channel without a visible per-chat
+        name simply drops the title. Channels with one override this and
+        return a short reason when the platform refused the change.
+        """
+        return None
+
     async def login(self, force: bool = False) -> bool:
         """
         Perform channel-specific interactive login (e.g. QR code scan).

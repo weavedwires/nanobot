@@ -3698,3 +3698,59 @@ async def test_show_reasoning_flag_controls_reasoning_messages() -> None:
     assert sent["text"].startswith("<blockquote expandable>")
     assert "думаю вслух" in sent["text"]
     assert sent["disable_notification"] is True
+
+
+@pytest.mark.asyncio
+async def test_apply_session_title_renames_the_forum_topic() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"]), MessageBus(),
+    )
+    app = _install_ready_app(channel)
+    calls: list[dict] = []
+
+    async def edit_forum_topic(**kwargs) -> bool:
+        calls.append(kwargs)
+        return True
+
+    app.bot.edit_forum_topic = edit_forum_topic
+
+    note = await channel.apply_session_title(
+        chat_id="-1001", session_key="telegram:-1001:topic:7", title="Расписание",
+    )
+
+    assert note is None
+    assert calls == [{"chat_id": -1001, "message_thread_id": 7, "name": "Расписание"}]
+
+
+@pytest.mark.asyncio
+async def test_apply_session_title_renames_a_group_chat() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"]), MessageBus(),
+    )
+    app = _install_ready_app(channel)
+    calls: list[dict] = []
+
+    async def set_chat_title(**kwargs) -> bool:
+        calls.append(kwargs)
+        return True
+
+    app.bot.set_chat_title = set_chat_title
+
+    assert await channel.apply_session_title(
+        chat_id="-1002", session_key="telegram:-1002", title="Учёба",
+    ) is None
+    assert calls == [{"chat_id": -1002, "title": "Учёба"}]
+
+
+@pytest.mark.asyncio
+async def test_apply_session_title_leaves_a_private_chat_untouched() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"]), MessageBus(),
+    )
+    _install_ready_app(channel)
+
+    note = await channel.apply_session_title(
+        chat_id="42", session_key="telegram:42", title="Личное",
+    )
+
+    assert note == "Telegram private chats have no title to rename"

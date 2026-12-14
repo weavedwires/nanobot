@@ -165,6 +165,7 @@ class ChannelManager:
         self._outbox = DeliveryOutbox(self._config_path.parent / "delivery" / "outbox.sqlite3")
         self._scheduled_deliveries: set[str] = set()
         self.bus.outbound_recorder = self._record_scheduled
+        self.bus.channel_manager = self
 
         self._init_channels()
         self._remove_delivery_check: Callable[[], None] | None = (
