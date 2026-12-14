@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, cast
 
 from nanobot.agent.tools.base import Tool, ToolResult
@@ -42,6 +43,8 @@ class ToolRegistry:
         self._tools: dict[str, Tool] = {}
         self._cached_definitions: list[dict[str, Any]] | None = None
         self._deferred: DeferredToolSet | None = None
+        self._deferred_active: set[str] = set()
+        self._deferred_on_activate: Callable[[list[str]], None] | None = None
         self._defer_new_tools = False
 
     def register(self, tool: Tool) -> None:
@@ -86,7 +89,7 @@ class ToolRegistry:
         deferred = self.attach_deferred(self._deferred)
         deferred.add(tool, server=server, server_description=server_description)
         if not self.has(TOOL_SEARCH_NAME):
-            self.register(ToolSearchTool(deferred))
+            self.register(ToolSearchTool(self))
         self._cached_definitions = None
         return tool
 
@@ -94,7 +97,9 @@ class ToolRegistry:
         if self._deferred is None:
             return 0
         removed = self._deferred.remove_server(server)
-        self._cached_definitions = None
+        if removed:
+            self._deferred_active &= set(self._deferred.names())
+            self._cached_definitions = None
         return removed
 
     def invalidate_definitions(self) -> None:
@@ -104,11 +109,66 @@ class ToolRegistry:
     def catalog_text(self) -> str:
         return self._deferred.catalog() if self._deferred is not None else ""
 
+    @property
+    def active_deferred_names(self) -> list[str]:
+        return sorted(self._deferred_active)
+
+    def activate_deferred(self, names: Iterable[str]) -> list[Tool]:
+        """Load the given deferred tools into this registry's own set."""
+        deferred = self._deferred
+        if deferred is None:
+            return []
+        chosen: list[Tool] = []
+        for name in names:
+            tool = deferred.get(name)
+            if tool is None:
+                continue
+            chosen.append(tool)
+            self._deferred_active.add(name)
+        if not chosen:
+            return []
+        self._cached_definitions = None
+        hook = self._deferred_on_activate
+        if hook is not None:
+            hook(sorted(self._deferred_active))
+        return chosen
+
+    def deferred_view(
+        self,
+        active: Iterable[str] = (),
+        on_activate: Callable[[list[str]], None] | None = None,
+    ) -> "ToolRegistry":
+        """Return a per-turn registry with this session's loaded tools."""
+        deferred = self._deferred
+        if deferred is None:
+            return self
+        view = ToolRegistry()
+        view._tools = dict(self._tools)
+        view._tools.pop(TOOL_SEARCH_NAME, None)
+        view.attach_deferred(deferred)
+        view._deferred_active = {
+            name for name in active if deferred.get(name) is not None
+        }
+        view._deferred_on_activate = on_activate or self._deferred_on_activate
+        view.register(ToolSearchTool(view))
+        return view
+
+    def adopt_deferred_state(self, source: "ToolRegistry") -> None:
+        """Mirror another registry's deferred catalog, loaded set and hook."""
+        if source._deferred is None:
+            return
+        self.attach_deferred(source._deferred)
+        self._deferred_active = set(source._deferred_active)
+        self._deferred_on_activate = source._deferred_on_activate
+        if TOOL_SEARCH_NAME in self._tools:
+            self.register(ToolSearchTool(self))
+        self._cached_definitions = None
+
     def get(self, name: str) -> Tool | None:
-        """Get a tool by name, including a deferred tool already loaded."""
+        """Get a tool by name, including a deferred tool loaded by this registry."""
         tool = self._tools.get(name)
-        if tool is None and self._deferred is not None:
-            tool = self._deferred.active_tool(name)
+        if tool is None and self._deferred is not None and name in self._deferred_active:
+            tool = self._deferred.get(name)
         return tool
 
     def lookup(self, name: str) -> Tool | None:
@@ -183,7 +243,7 @@ class ToolRegistry:
             if self._deferred is not None:
                 mcp_tools.extend(
                     sorted(
-                        (tool.to_schema() for tool in self._deferred.active_tools()),
+                        (tool.to_schema() for tool in self._deferred.tools_for(self._deferred_active)),
                         key=self._schema_name,
                     )
                 )

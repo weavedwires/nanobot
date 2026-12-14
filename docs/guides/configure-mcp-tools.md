@@ -75,6 +75,8 @@ Every connected server sends all of its tool schemas with every request, so a br
 
 With `mcpLazyTools` on, the prompt carries one line per server (the `description`, or its tool names when no description is set) plus a single `tool_search` tool. When the task needs an MCP capability, the agent calls `tool_search` with a short description of the goal; matching tool schemas load and are callable from the next step. Built-in tools are never deferred.
 
+The loaded set belongs to the chat, not to the process: it is stored in the session metadata, so the same chat gets its tools back after a gateway restart, while another chat and a new session start with the catalog only.
+
 Write the `description` yourself: two to four sentences about what the server can do and when to use it. A vague or missing description pushes the agent to guess instead of searching.
 
 ## Production notes

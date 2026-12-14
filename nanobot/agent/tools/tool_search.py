@@ -14,13 +14,17 @@ import math
 import re
 import weakref
 from collections import Counter
-from collections.abc import Iterable
-from typing import Any, Protocol, runtime_checkable
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
 from nanobot.agent.tools.schema import IntegerSchema, StringSchema, tool_parameters_schema
 
+if TYPE_CHECKING:
+    from nanobot.agent.tools.registry import ToolRegistry
+
 TOOL_SEARCH_NAME = "tool_search"
+DEFERRED_TOOLS_METADATA_KEY = "active_mcp_tools"
 DEFAULT_SEARCH_LIMIT = 5
 MAX_SEARCH_LIMIT = 20
 
@@ -44,6 +48,23 @@ def search_words(text: str) -> list[str]:
     return [word for word in _WORD_RE.findall(text.lower()) if len(word) > 1 or word.isdigit()]
 
 
+def active_names_from_metadata(metadata: Mapping[str, Any]) -> list[str]:
+    """Restore the MCP tools a session loaded earlier."""
+    raw = metadata.get(DEFERRED_TOOLS_METADATA_KEY)
+    if not isinstance(raw, list):
+        return []
+    return [name for name in cast(list[Any], raw) if isinstance(name, str) and name]
+
+
+def record_active_names(metadata: dict[str, Any], names: Sequence[str]) -> bool:
+    """Persist one session's loaded set; returns True when it changed."""
+    stored = [name for name in sorted(set(names))]
+    if metadata.get(DEFERRED_TOOLS_METADATA_KEY) == stored:
+        return False
+    metadata[DEFERRED_TOOLS_METADATA_KEY] = stored
+    return True
+
+
 class DeferredToolSet:
     """Registered-but-unloaded tools plus the catalog that makes them findable."""
 
@@ -56,7 +77,6 @@ class DeferredToolSet:
         self._name_terms: dict[str, set[str]] = {}
         self._lengths: dict[str, int] = {}
         self._postings: dict[str, set[str]] = {}
-        self._active: set[str] = set()
         self._holders: weakref.WeakSet[Any] = weakref.WeakSet()
 
     def __len__(self) -> int:
@@ -93,7 +113,6 @@ class DeferredToolSet:
                         self._postings.pop(term, None)
             self._name_terms.pop(name, None)
             self._lengths.pop(name, None)
-            self._active.discard(name)
         self._server_descriptions.pop(server, None)
         if names:
             self._invalidate()
@@ -120,33 +139,11 @@ class DeferredToolSet:
     def tools(self) -> list[Tool]:
         return [self._tools[name] for name in sorted(self._tools)]
 
-    def active_tools(self) -> list[Tool]:
-        return [self._tools[name] for name in sorted(self._active)]
-
-    def is_active(self, name: str) -> bool:
-        return name in self._active
-
-    def active_tool(self, name: str) -> Tool | None:
-        return self._tools.get(name) if name in self._active else None
+    def tools_for(self, names: Iterable[str]) -> list[Tool]:
+        return [self._tools[name] for name in sorted(set(names)) if name in self._tools]
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
-
-    def activate(self, names: Iterable[str]) -> list[Tool]:
-        """Load the schemas of the given tools into the next model request."""
-        chosen: list[Tool] = []
-        changed = False
-        for name in names:
-            tool = self._tools.get(name)
-            if tool is None:
-                continue
-            chosen.append(tool)
-            if name not in self._active:
-                self._active.add(name)
-                changed = True
-        if changed:
-            self._invalidate()
-        return chosen
 
     def _invalidate(self) -> None:
         for holder in list(self._holders):
@@ -241,8 +238,8 @@ class ToolSearchTool(Tool):
 
     _plugin_discoverable = False
 
-    def __init__(self, deferred: DeferredToolSet) -> None:
-        self._deferred = deferred
+    def __init__(self, registry: "ToolRegistry") -> None:
+        self._registry = registry
 
     @property
     def name(self) -> str:
@@ -267,16 +264,19 @@ class ToolSearchTool(Tool):
         except (TypeError, ValueError):
             limit = DEFAULT_SEARCH_LIMIT
 
-        found = self._deferred.search(query, limit)
+        deferred = self._registry.deferred
+        if deferred is None:
+            return "No deferred MCP tools are configured."
+        found = deferred.search(query, limit)
         if not found:
             return (
                 f"No deferred tool matched {query!r}. Connected servers: "
-                f"{', '.join(self._deferred.servers()) or '(none)'}. "
+                f"{', '.join(deferred.servers()) or '(none)'}. "
                 "Try other words, or answer without those tools."
             )
-        self._deferred.activate(tool.name for tool in found)
+        self._registry.activate_deferred(tool.name for tool in found)
         lines = [
-            f"- {tool.name} ({self._deferred.server_of(tool.name) or '?'}): "
+            f"- {tool.name} ({deferred.server_of(tool.name) or '?'}): "
             f"{_one_line(tool.description)}"
             for tool in found
         ]

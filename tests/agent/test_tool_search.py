@@ -7,9 +7,12 @@ from nanobot.agent.context import ContextBuilder
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.tools.tool_search import (
+    DEFERRED_TOOLS_METADATA_KEY,
     TOOL_SEARCH_NAME,
     DeferredToolSet,
     ToolSearchTool,
+    active_names_from_metadata,
+    record_active_names,
 )
 from nanobot.config.schema import MCPServerConfig, ToolsConfig
 
@@ -132,7 +135,7 @@ async def test_tool_search_activates_tools_for_the_next_request() -> None:
     assert "mcp_nextcloud_upload_file" in result
     active = {schema["function"]["name"] for schema in registry.get_definitions()}
     assert "mcp_nextcloud_upload_file" in active
-    assert deferred.is_active("mcp_nextcloud_upload_file")
+    assert "mcp_nextcloud_upload_file" in registry.active_deferred_names
     assert registry.get("mcp_nextcloud_upload_file") is not None
 
 
@@ -157,19 +160,75 @@ def test_removing_a_server_drops_its_deferred_tools() -> None:
 
 
 def test_restricted_registry_shares_deferred_tools(tmp_path: Path) -> None:
-    registry, deferred = _filled_registry()
+    registry, _ = _filled_registry()
+    registry.activate_deferred(["mcp_nextcloud_read_file"])
     restricted = ToolRegistry()
     for name in registry.tool_names:
         tool = registry.get(name)
         assert tool is not None
         restricted.register(tool)
-    restricted.attach_deferred(registry.deferred)
-
-    deferred.activate(["mcp_nextcloud_read_file"])
+    restricted.adopt_deferred_state(registry)
 
     active = {schema["function"]["name"] for schema in restricted.get_definitions()}
     assert "mcp_nextcloud_read_file" in active
     assert restricted.get("mcp_nextcloud_read_file") is not None
+
+    restricted.activate_deferred(["mcp_n8n_create_telegram_bot"])
+    assert "mcp_n8n_create_telegram_bot" in restricted.active_deferred_names
+    assert "mcp_n8n_create_telegram_bot" not in registry.active_deferred_names
+
+
+def test_loaded_tools_are_per_session_view() -> None:
+    registry, _ = _filled_registry()
+    chat_a = registry.deferred_view(active=["mcp_nextcloud_read_file"])
+    chat_b = registry.deferred_view()
+
+    names_a = {schema["function"]["name"] for schema in chat_a.get_definitions()}
+    names_b = {schema["function"]["name"] for schema in chat_b.get_definitions()}
+
+    assert "mcp_nextcloud_read_file" in names_a
+    assert not any(name.startswith("mcp_") for name in names_b)
+    assert chat_a.get("mcp_nextcloud_read_file") is not None
+    assert chat_b.get("mcp_nextcloud_read_file") is None
+    assert registry.active_deferred_names == []
+
+
+async def test_search_in_one_chat_does_not_load_tools_for_another() -> None:
+    registry, _ = _filled_registry()
+    seen: list[list[str]] = []
+    chat_a = registry.deferred_view(on_activate=lambda names: seen.append(names))
+    chat_b = registry.deferred_view()
+    search = chat_a.get(TOOL_SEARCH_NAME)
+    assert isinstance(search, ToolSearchTool)
+
+    await search.execute(query="upload file to nextcloud", limit=1)
+
+    assert chat_a.active_deferred_names == ["mcp_nextcloud_upload_file"]
+    assert chat_b.active_deferred_names == []
+    assert seen == [["mcp_nextcloud_upload_file"]]
+
+
+def test_loaded_set_round_trips_through_session_metadata() -> None:
+    metadata: dict[str, Any] = {}
+    assert record_active_names(metadata, ["mcp_n8n_list_executions", "mcp_nextcloud_read_file"])
+    assert not record_active_names(metadata, ["mcp_nextcloud_read_file", "mcp_n8n_list_executions"])
+
+    expected = ["mcp_n8n_list_executions", "mcp_nextcloud_read_file"]
+    assert active_names_from_metadata(metadata) == expected
+    assert metadata[DEFERRED_TOOLS_METADATA_KEY] == expected
+    assert active_names_from_metadata({}) == []
+    assert active_names_from_metadata({DEFERRED_TOOLS_METADATA_KEY: "junk"}) == []
+
+
+def test_restoring_a_session_after_restart_brings_back_its_tools() -> None:
+    registry, _ = _filled_registry()
+    metadata = {DEFERRED_TOOLS_METADATA_KEY: ["mcp_nextcloud_upload_file", "gone_tool"]}
+
+    restored = registry.deferred_view(active=active_names_from_metadata(metadata))
+
+    names = {schema["function"]["name"] for schema in restored.get_definitions()}
+    assert "mcp_nextcloud_upload_file" in names
+    assert restored.active_deferred_names == ["mcp_nextcloud_upload_file"]
 
 
 def test_system_prompt_includes_catalog_only_when_configured(tmp_path: Path) -> None:
@@ -184,6 +243,16 @@ def test_system_prompt_includes_catalog_only_when_configured(tmp_path: Path) -> 
     assert "MCP tool catalog" not in without
     assert "MCP tool catalog" in with_catalog
     assert "**nextcloud** (3 tools)" in with_catalog
+
+
+def test_loop_hook_persists_loaded_tools_in_session_metadata() -> None:
+    from nanobot.agent.loop import AgentLoop
+    from nanobot.session.manager import Session
+
+    session = Session(key="websocket:chat-1")
+    AgentLoop._remember_active_deferred_tools(session, ["mcp_nextcloud_read_file"])
+
+    assert active_names_from_metadata(session.metadata) == ["mcp_nextcloud_read_file"]
 
 
 def test_config_exposes_lazy_flag_and_server_description() -> None:
