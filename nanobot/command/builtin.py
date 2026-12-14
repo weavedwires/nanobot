@@ -164,6 +164,7 @@ async def cmd_restart(ctx: CommandContext) -> OutboundMessage:
 
     async def _do_restart():
         await asyncio.sleep(1)
+        await ctx.loop.run_shutdown_hooks()
         argv = [sys.executable, "-m", "nanobot"] + sys.argv[1:]
         mode = ctx.loop.restart_mode or "auto"
         if mode == "auto":

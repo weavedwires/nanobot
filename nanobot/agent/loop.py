@@ -441,6 +441,7 @@ class AgentLoop:
         )
         self._running = False
         self._runtime_context_providers: list[RuntimeContextProvider] = []
+        self._shutdown_hooks: list[Callable[[], Awaitable[None]]] = []
         self._active_tasks: dict[str, set[asyncio.Task[Any]]] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._close_lock = asyncio.Lock()
@@ -1902,6 +1903,25 @@ class AgentLoop:
                 and recovery_admission is not None
             ):
                 recovery_admission.unregister_recovery_task(session_key, current_task)
+
+    def register_shutdown_hook(self, hook: Callable[[], Awaitable[None]]) -> None:
+        """Register application-owned cleanup that a restart must run first.
+
+        ``/restart`` replaces the process image with ``execv``: the new process
+        starts with fresh stdio while subprocess transports of the old one (MCP
+        servers, channel workers) keep their pipes. Those orphans then hold
+        locks the new process needs, and every turn pays the timeout.
+        """
+        if hook not in self._shutdown_hooks:
+            self._shutdown_hooks.append(hook)
+
+    async def run_shutdown_hooks(self, *, timeout: float = 15.0) -> None:
+        """Run registered cleanup, bounded, so an exec restart leaves no orphans."""
+        for hook in tuple(self._shutdown_hooks):
+            try:
+                await asyncio.wait_for(hook(), timeout=timeout)
+            except BaseException as exc:  # noqa: BLE001 - restart must proceed
+                logger.warning("Restart cleanup hook failed: {}", exc)
 
     async def aclose(self) -> None:
         """Stop active work, then close resources owned by the agent loop.

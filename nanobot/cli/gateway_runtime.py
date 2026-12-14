@@ -759,6 +759,9 @@ def _run_claimed_gateway(
         site_preview=site_preview,
     )
 
+    agent.register_shutdown_hook(channels.stop_all)
+    agent.register_shutdown_hook(mcp_provider.aclose)
+
     async def _pick_heartbeat_target() -> tuple[str, str]:
         archived_keys = await ensure_webui_session_archives(session_manager.state)
         return _pick_heartbeat_target_from_sessions(
