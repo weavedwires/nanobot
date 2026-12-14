@@ -24,11 +24,11 @@ if TYPE_CHECKING:
     from nanobot.agent.tools.registry import ToolRegistry
 
 TOOL_SEARCH_NAME = "tool_search"
-DEFERRED_TOOLS_METADATA_KEY = "active_mcp_tools"
 DEFAULT_SEARCH_LIMIT = 5
 MAX_SEARCH_LIMIT = 20
 
 _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_SEARCH_RESULT_RE = re.compile(r"^- ([A-Za-z0-9_-]+) \(", re.MULTILINE)
 _NAME_WEIGHT = 1.5
 _SERVER_WEIGHT = 1.4
 _PHRASE_WEIGHT = 6.0
@@ -48,21 +48,39 @@ def search_words(text: str) -> list[str]:
     return [word for word in _WORD_RE.findall(text.lower()) if len(word) > 1 or word.isdigit()]
 
 
-def active_names_from_metadata(metadata: Mapping[str, Any]) -> list[str]:
-    """Restore the MCP tools a session loaded earlier."""
-    raw = metadata.get(DEFERRED_TOOLS_METADATA_KEY)
-    if not isinstance(raw, list):
-        return []
-    return [name for name in cast(list[Any], raw) if isinstance(name, str) and name]
+def active_names_from_history(messages: Sequence[Mapping[str, Any]]) -> list[str]:
+    """MCP tools this chat already loaded, read from its own history.
+
+    The history is the single source of truth: a completed tool_search round
+    names its tools in the tool result, so a restart, a fork or a compaction
+    that dropped those messages all agree with what the model can still see.
+    """
+    search_calls: set[str] = set()
+    loaded: set[str] = set()
+    for message in messages:
+        role = message.get("role")
+        if role == "assistant":
+            for call in cast(Iterable[Any], message.get("tool_calls") or ()):
+                if not isinstance(call, Mapping):
+                    continue
+                function = call.get("function")
+                name = function.get("name") if isinstance(function, Mapping) else call.get("name")
+                if name == TOOL_SEARCH_NAME and isinstance(call.get("id"), str):
+                    search_calls.add(cast(str, call["id"]))
+        elif role == "tool" and message.get("tool_call_id") in search_calls:
+            loaded.update(_SEARCH_RESULT_RE.findall(_content_text(message.get("content"))))
+    return sorted(loaded)
 
 
-def record_active_names(metadata: dict[str, Any], names: Sequence[str]) -> bool:
-    """Persist one session's loaded set; returns True when it changed."""
-    stored = [name for name in sorted(set(names))]
-    if metadata.get(DEFERRED_TOOLS_METADATA_KEY) == stored:
-        return False
-    metadata[DEFERRED_TOOLS_METADATA_KEY] = stored
-    return True
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            block.get("text", "") if isinstance(block, dict) else str(block)
+            for block in cast(list[Any], content)
+        )
+    return ""
 
 
 class DeferredToolSet:

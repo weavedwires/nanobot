@@ -7,12 +7,10 @@ from nanobot.agent.context import ContextBuilder
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.tools.tool_search import (
-    DEFERRED_TOOLS_METADATA_KEY,
     TOOL_SEARCH_NAME,
     DeferredToolSet,
     ToolSearchTool,
-    active_names_from_metadata,
-    record_active_names,
+    active_names_from_history,
 )
 from nanobot.config.schema import MCPServerConfig, ToolsConfig
 
@@ -195,8 +193,7 @@ def test_loaded_tools_are_per_session_view() -> None:
 
 async def test_search_in_one_chat_does_not_load_tools_for_another() -> None:
     registry, _ = _filled_registry()
-    seen: list[list[str]] = []
-    chat_a = registry.deferred_view(on_activate=lambda names: seen.append(names))
+    chat_a = registry.deferred_view()
     chat_b = registry.deferred_view()
     search = chat_a.get(TOOL_SEARCH_NAME)
     assert isinstance(search, ToolSearchTool)
@@ -205,26 +202,101 @@ async def test_search_in_one_chat_does_not_load_tools_for_another() -> None:
 
     assert chat_a.active_deferred_names == ["mcp_nextcloud_upload_file"]
     assert chat_b.active_deferred_names == []
-    assert seen == [["mcp_nextcloud_upload_file"]]
 
 
-def test_loaded_set_round_trips_through_session_metadata() -> None:
-    metadata: dict[str, Any] = {}
-    assert record_active_names(metadata, ["mcp_n8n_list_executions", "mcp_nextcloud_read_file"])
-    assert not record_active_names(metadata, ["mcp_nextcloud_read_file", "mcp_n8n_list_executions"])
+def test_loaded_set_is_read_from_chat_history() -> None:
+    history: list[dict[str, Any]] = [
+        {"role": "user", "content": "upload a file to Nextcloud"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {"name": TOOL_SEARCH_NAME, "arguments": "{\"query\":\"nextcloud\"}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call-1",
+            "name": TOOL_SEARCH_NAME,
+            "content": (
+                "Loaded tool definitions (available as regular tools from now on):\n"
+                "- mcp_nextcloud_upload_file (nextcloud): Upload or create a new file.\n"
+                "- mcp_nextcloud_read_file (nextcloud): Read a file."
+            ),
+        },
+        {"role": "user", "content": "thanks"},
+        {"role": "assistant", "content": "done"},
+    ]
 
-    expected = ["mcp_n8n_list_executions", "mcp_nextcloud_read_file"]
-    assert active_names_from_metadata(metadata) == expected
-    assert metadata[DEFERRED_TOOLS_METADATA_KEY] == expected
-    assert active_names_from_metadata({}) == []
-    assert active_names_from_metadata({DEFERRED_TOOLS_METADATA_KEY: "junk"}) == []
+    assert active_names_from_history(history) == [
+        "mcp_nextcloud_read_file",
+        "mcp_nextcloud_upload_file",
+    ]
+
+
+def test_history_of_an_ordinary_tool_call_loads_nothing() -> None:
+    history: list[dict[str, Any]] = [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {"name": "mcp_nextcloud_read_file", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call-1", "name": "mcp_nextcloud_read_file", "content": "ok"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call-2",
+                    "type": "function",
+                    "function": {"name": TOOL_SEARCH_NAME, "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call-2",
+            "name": TOOL_SEARCH_NAME,
+            "content": "Error: Task interrupted; this tool's outcome is unknown.",
+        },
+    ]
+
+    assert active_names_from_history(history) == []
 
 
 def test_restoring_a_session_after_restart_brings_back_its_tools() -> None:
     registry, _ = _filled_registry()
-    metadata = {DEFERRED_TOOLS_METADATA_KEY: ["mcp_nextcloud_upload_file", "gone_tool"]}
+    history: list[dict[str, Any]] = [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {"name": TOOL_SEARCH_NAME, "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call-1",
+            "name": TOOL_SEARCH_NAME,
+            "content": "Loaded tool definitions:\n- mcp_nextcloud_upload_file (nextcloud): Upload.\n- gone_tool (vanished): Gone.",
+        },
+    ]
 
-    restored = registry.deferred_view(active=active_names_from_metadata(metadata))
+    restored = registry.deferred_view(active=active_names_from_history(history))
 
     names = {schema["function"]["name"] for schema in restored.get_definitions()}
     assert "mcp_nextcloud_upload_file" in names
@@ -243,16 +315,6 @@ def test_system_prompt_includes_catalog_only_when_configured(tmp_path: Path) -> 
     assert "MCP tool catalog" not in without
     assert "MCP tool catalog" in with_catalog
     assert "**nextcloud** (3 tools)" in with_catalog
-
-
-def test_loop_hook_persists_loaded_tools_in_session_metadata() -> None:
-    from nanobot.agent.loop import AgentLoop
-    from nanobot.session.manager import Session
-
-    session = Session(key="websocket:chat-1")
-    AgentLoop._remember_active_deferred_tools(session, ["mcp_nextcloud_read_file"])
-
-    assert active_names_from_metadata(session.metadata) == ["mcp_nextcloud_read_file"]
 
 
 def test_config_exposes_lazy_flag_and_server_description() -> None:

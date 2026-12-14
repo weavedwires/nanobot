@@ -36,7 +36,7 @@ from nanobot.agent.tools.file_state import FileStateStore, bind_file_states, res
 from nanobot.agent.tools.message import capture_message_deliveries
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.tools.runtime_control import AgentRuntimeControl
-from nanobot.agent.tools.tool_search import active_names_from_metadata, record_active_names
+from nanobot.agent.tools.tool_search import active_names_from_history
 from nanobot.agent.turn_delivery import (
     TurnDelivery,
     TurnDeliveryFactory,
@@ -2270,10 +2270,7 @@ class AgentLoop:
         ctx.ephemeral = ctx.ephemeral or not session.policy.persist
         tools = ctx.tools if ctx.tools is not None else self.tools
         if tools.deferred is not None:
-            tools = tools.deferred_view(
-                active_names_from_metadata(session.metadata),
-                on_activate=partial(self._remember_active_deferred_tools, session),
-            )
+            tools = tools.deferred_view(active_names_from_history(session.messages))
         if session.policy.disabled_tools:
             restricted = ToolRegistry()
             for name in tools.tool_names:
@@ -2310,11 +2307,6 @@ class AgentLoop:
             and ctx.commit_session
         ):
             await self.sessions.state.restore_interruption(session)
-
-    @staticmethod
-    def _remember_active_deferred_tools(session: "Session", names: list[str]) -> None:
-        """Persist the MCP tools this chat loaded, so a restart restores them."""
-        record_active_names(session.metadata, names)
 
     async def _compact_session(self, ctx: TurnContext) -> None:
         if not ctx.commit_session:

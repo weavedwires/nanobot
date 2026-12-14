@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, cast
 
 from nanobot.agent.tools.base import Tool, ToolResult
@@ -44,7 +44,6 @@ class ToolRegistry:
         self._cached_definitions: list[dict[str, Any]] | None = None
         self._deferred: DeferredToolSet | None = None
         self._deferred_active: set[str] = set()
-        self._deferred_on_activate: Callable[[list[str]], None] | None = None
         self._defer_new_tools = False
 
     def register(self, tool: Tool) -> None:
@@ -128,16 +127,9 @@ class ToolRegistry:
         if not chosen:
             return []
         self._cached_definitions = None
-        hook = self._deferred_on_activate
-        if hook is not None:
-            hook(sorted(self._deferred_active))
         return chosen
 
-    def deferred_view(
-        self,
-        active: Iterable[str] = (),
-        on_activate: Callable[[list[str]], None] | None = None,
-    ) -> "ToolRegistry":
+    def deferred_view(self, active: Iterable[str] = ()) -> "ToolRegistry":
         """Return a per-turn registry with this session's loaded tools."""
         deferred = self._deferred
         if deferred is None:
@@ -149,17 +141,15 @@ class ToolRegistry:
         view._deferred_active = {
             name for name in active if deferred.get(name) is not None
         }
-        view._deferred_on_activate = on_activate or self._deferred_on_activate
         view.register(ToolSearchTool(view))
         return view
 
     def adopt_deferred_state(self, source: "ToolRegistry") -> None:
-        """Mirror another registry's deferred catalog, loaded set and hook."""
+        """Mirror another registry's deferred catalog and loaded set."""
         if source._deferred is None:
             return
         self.attach_deferred(source._deferred)
         self._deferred_active = set(source._deferred_active)
-        self._deferred_on_activate = source._deferred_on_activate
         if TOOL_SEARCH_NAME in self._tools:
             self.register(ToolSearchTool(self))
         self._cached_definitions = None
