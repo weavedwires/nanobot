@@ -49,7 +49,12 @@ export function ActivityStep({
 }: ActivityStepProps) {
   const lineRef = useRef<HTMLDivElement>(null);
   const [hintOpen, setHintOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const textLabel = typeof label === "string" ? [label, detail].filter(Boolean).join("\n") : undefined;
+  // A step that carries details opens them in place, so the same gesture works
+  // on a phone as on a desktop. A plain step keeps the hover hint for text that
+  // had to be truncated.
+  const expandable = tooltipContent !== undefined && tooltipContent !== textLabel;
   const activityMarker = (
     <span
       data-activity-marker=""
@@ -124,19 +129,35 @@ export function ActivityStep({
       ) : activityMarker : null}
       <div className={cn("min-w-0", contentClassName)}>
         {typeof label === "string" ? (
-          <TooltipProvider>
-            <Tooltip open={hintOpen} onOpenChange={(open) => {
-              const truncated = Array.from(lineRef.current?.querySelectorAll<HTMLElement>(".truncate") ?? [])
-                .some((element) => element.scrollWidth > element.clientWidth);
-              setHintOpen(open && (truncated || tooltipContent !== undefined && tooltipContent !== textLabel));
-            }}>
-              <TooltipTrigger asChild>{line}</TooltipTrigger>
-              <TooltipContent side="top" className="max-w-[min(32rem,calc(100vw-2rem))] whitespace-pre-wrap break-words">
-                {tooltipContent ?? textLabel}
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          expandable ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((value) => !value)}
+              className="block w-full min-w-0 text-left"
+            >
+              {line}
+            </button>
+          ) : (
+            <TooltipProvider>
+              <Tooltip open={hintOpen} onOpenChange={(open) => {
+                const truncated = Array.from(lineRef.current?.querySelectorAll<HTMLElement>(".truncate") ?? [])
+                  .some((element) => element.scrollWidth > element.clientWidth);
+                setHintOpen(open && truncated);
+              }}>
+                <TooltipTrigger asChild>{line}</TooltipTrigger>
+                <TooltipContent side="top" className="max-w-[min(32rem,calc(100vw-2rem))] whitespace-pre-wrap break-words">
+                  {tooltipContent ?? textLabel}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )
         ) : line}
+        {expandable && expanded ? (
+          <div className="mt-1 whitespace-pre-wrap break-words border-l border-border/60 pl-2 text-[12.5px] leading-5 text-muted-foreground">
+            {tooltipContent}
+          </div>
+        ) : null}
       </div>
     </div>
   );
