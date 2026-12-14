@@ -1150,8 +1150,18 @@ async def connect_mcp_servers(
                     )
                     continue
                 wrapper = MCPToolWrapper(session, name, tool_def, tool_timeout=cfg.tool_timeout)
-                registry.register(wrapper)
-                logger.debug("MCP: registered tool '{}' from server '{}'", wrapper.name, name)
+                if registry.defer_new_tools:
+                    registry.add_deferred(
+                        wrapper, server=name, server_description=cfg.description,
+                    )
+                else:
+                    registry.register(wrapper)
+                logger.debug(
+                    "MCP: {} tool '{}' from server '{}'",
+                    "deferred" if registry.defer_new_tools else "registered",
+                    wrapper.name,
+                    name,
+                )
                 registered_count += 1
                 if enabled_tools:
                     if tool_def.name in enabled_tools:
@@ -1368,11 +1378,15 @@ class MCPProvider:
         *,
         server_loader: MCPServerLoader | None = None,
         network: NetworkConfig | None = None,
+        defer_tools: bool = False,
     ) -> None:
         self._servers = dict(servers)
         self._network = (network or NetworkConfig()).model_copy(deep=True)
         self._registry = registry
         self._server_loader = server_loader or _load_current_servers
+        # Read once at startup: flipping tools.mcpLazyTools needs a gateway restart.
+        self._defer_tools = defer_tools
+        registry.set_defer_new_tools(defer_tools)
         self._connections: dict[str, MCPConnection] = {}
         self._runtime_statuses: dict[str, MCPRuntimeStatus] = {}
         self._lock = asyncio.Lock()
@@ -1391,7 +1405,12 @@ class MCPProvider:
             registry,
             server_loader=server_loader,
             network=config.network,
+            defer_tools=config.tools.mcp_lazy_tools,
         )
+
+    @property
+    def deferred_tools(self) -> bool:
+        return self._defer_tools
 
     @property
     def configured_server_names(self) -> set[str]:
@@ -1415,8 +1434,8 @@ class MCPProvider:
         grouped: dict[str, list[Tool]] = {name: [] for name in wanted}
         if not wanted:
             return grouped
-        for tool_name in self._registry.tool_names:
-            tool = self._registry.get(tool_name)
+        for tool_name in self._registry.all_tool_names():
+            tool = self._registry.lookup(tool_name)
             if tool is None:
                 continue
             for name in wanted:
@@ -1650,8 +1669,8 @@ class MCPProvider:
             )
 
         for server_name in server_names:
-            for tool_name in list(self._registry.tool_names):
-                tool = self._registry.get(tool_name)
+            for tool_name in list(self._registry.all_tool_names()):
+                tool = self._registry.lookup(tool_name)
                 if not _tool_belongs_to_server(tool, tool_name, server_name):
                     continue
                 if isinstance(tool, _MCPWrapperBase):
@@ -1744,7 +1763,7 @@ def _tool_belongs_to_server(tool: Tool | None, tool_name: str, server_name: str)
 
 
 def _unregister_server_tools(registry: ToolRegistry, server_name: str) -> int:
-    removed = 0
+    removed = registry.remove_deferred_server(server_name)
     for tool_name in list(registry.tool_names):
         tool = registry.get(tool_name)
         if _tool_belongs_to_server(tool, tool_name, server_name):

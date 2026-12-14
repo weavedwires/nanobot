@@ -51,9 +51,36 @@ Restart nanobot and ask a question that requires the MCP tool.
 
 </details>
 
+## Loading tools on demand
+
+Every connected server sends all of its tool schemas with every request, so a broad MCP setup can spend tens of thousands of tokens before the first user message. Turn on the deferred catalog when the full set costs more than roughly 10,000 tokens:
+
+```json
+{
+  "tools": {
+    "mcpLazyTools": true,
+    "mcpServers": {
+      "nextcloud": {
+        "url": "https://cloud.example.com/mcp",
+        "description": "Files, Deck boards, Talk conversations and Forms on the team Nextcloud."
+      },
+      "n8n": {
+        "url": "https://n8n.example.com/mcp",
+        "description": "Workflows, executions, credentials and Telegram bots in the self-hosted n8n."
+      }
+    }
+  }
+}
+```
+
+With `mcpLazyTools` on, the prompt carries one line per server (the `description`, or its tool names when no description is set) plus a single `tool_search` tool. When the task needs an MCP capability, the agent calls `tool_search` with a short description of the goal; matching tool schemas load and are callable from the next step. Built-in tools are never deferred.
+
+Write the `description` yourself: two to four sentences about what the server can do and when to use it. A vague or missing description pushes the agent to guess instead of searching.
+
 ## Production notes
 
 - Prefer `enabledTools` over exposing every tool by default.
+- On a large MCP setup, prefer `mcpLazyTools` with a short `description` per server over `enabledTools` lists that keep growing.
 - Use `toolTimeout` for slow MCP operations.
 - Use HTTP MCP only for endpoints you trust.
 - For deployment-managed OAuth servers, set `auth` to `oauth` and complete the browser connection from **Apps → MCP**.

@@ -401,7 +401,12 @@ class AgentLoop:
         self._extra_hooks: list[AgentHook] = hooks or []
         self._hook_factories: list[AgentTurnHookFactory] = hook_factories or []
 
-        self.context = ContextBuilder(workspace, timezone=timezone, disabled_skills=disabled_skills)
+        self.context = ContextBuilder(
+            workspace,
+            timezone=timezone,
+            disabled_skills=disabled_skills,
+            tool_catalog=lambda: self.tools.catalog_text(),
+        )
         self.sessions = session_manager or SessionManager(workspace)
         # One file-read/write tracker per logical session. The tool registry is
         # shared by this loop, so tools resolve the active state via contextvars.
@@ -2269,6 +2274,8 @@ class AgentLoop:
                 tool = tools.get(name)
                 if name not in session.policy.disabled_tools and tool:
                     restricted.register(tool)
+            if tools.deferred is not None:
+                restricted.attach_deferred(tools.deferred)
             tools = restricted
         ctx.tools = tools
 

@@ -3,7 +3,7 @@ import mimetypes
 import platform
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, Callable, Mapping, Sequence, cast
 
 from nanobot.agent.memory import MemoryStore
 from nanobot.agent.skills import SkillsLoader
@@ -84,11 +84,19 @@ class ContextBuilder:
     _SKIPPABLE_DEFAULTS = {"AGENTS.md", "USER.md"}
     _MEMORY_SKILLS = frozenset({"memory"})
 
-    def __init__(self, workspace: Path, timezone: str | None = None, disabled_skills: list[str] | None = None):
+    def __init__(
+        self,
+        workspace: Path,
+        timezone: str | None = None,
+        disabled_skills: list[str] | None = None,
+        tool_catalog: Callable[[], str] | None = None,
+    ):
         self.workspace = workspace
         self.timezone = timezone
         self.memory = MemoryStore(workspace)
         self.skills = SkillsLoader(workspace, disabled_skills=set(disabled_skills) if disabled_skills else None)
+        # Deferred MCP tools: only the server catalog reaches the prompt.
+        self.tool_catalog = tool_catalog
 
     def build_system_prompt(
         self,
@@ -141,6 +149,10 @@ class ContextBuilder:
             )
         if skills_summary:
             parts.append(render_template("agent/skills_section.md", skills_summary=skills_summary, track_source=True))
+
+        catalog = self.tool_catalog().strip() if self.tool_catalog is not None else ""
+        if catalog:
+            parts.append(render_template("agent/tool_catalog.md", catalog=catalog, track_source=True))
 
         if session_summary and session_summary["text"] != "(nothing)":
             parts.append(

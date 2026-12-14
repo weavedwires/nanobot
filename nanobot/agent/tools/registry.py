@@ -5,6 +5,11 @@ from typing import TYPE_CHECKING, Any, cast
 
 from nanobot.agent.tools.base import Tool, ToolResult
 from nanobot.agent.tools.context import ContextAware, current_request_context
+from nanobot.agent.tools.tool_search import (
+    TOOL_SEARCH_NAME,
+    DeferredToolSet,
+    ToolSearchTool,
+)
 
 if TYPE_CHECKING:
     from nanobot.runtime_context import RuntimeContextProvider
@@ -36,6 +41,8 @@ class ToolRegistry:
     def __init__(self):
         self._tools: dict[str, Tool] = {}
         self._cached_definitions: list[dict[str, Any]] | None = None
+        self._deferred: DeferredToolSet | None = None
+        self._defer_new_tools = False
 
     def register(self, tool: Tool) -> None:
         """Register a tool."""
@@ -47,9 +54,69 @@ class ToolRegistry:
         self._tools.pop(name, None)
         self._cached_definitions = None
 
+    @property
+    def deferred(self) -> DeferredToolSet | None:
+        return self._deferred
+
+    @property
+    def defer_new_tools(self) -> bool:
+        """Whether MCP connection code should defer its tools instead of registering."""
+        return self._defer_new_tools
+
+    def set_defer_new_tools(self, enabled: bool) -> None:
+        self._defer_new_tools = enabled
+
+    def attach_deferred(self, deferred: DeferredToolSet | None) -> DeferredToolSet:
+        """Serve deferred tools through this registry (shared, not copied)."""
+        if deferred is not None and self._deferred is not deferred:
+            if self._deferred is not None:
+                self._deferred.detach(self)
+            deferred.attach(self)
+            self._deferred = deferred
+        if self._deferred is None:
+            self._deferred = DeferredToolSet()
+            self._deferred.attach(self)
+        self._cached_definitions = None
+        return self._deferred
+
+    def add_deferred(
+        self, tool: Tool, *, server: str, server_description: str = "",
+    ) -> Tool:
+        """Keep a tool out of the prompt until ``tool_search`` loads it."""
+        deferred = self.attach_deferred(self._deferred)
+        deferred.add(tool, server=server, server_description=server_description)
+        if not self.has(TOOL_SEARCH_NAME):
+            self.register(ToolSearchTool(deferred))
+        self._cached_definitions = None
+        return tool
+
+    def remove_deferred_server(self, server: str) -> int:
+        if self._deferred is None:
+            return 0
+        removed = self._deferred.remove_server(server)
+        self._cached_definitions = None
+        return removed
+
+    def invalidate_definitions(self) -> None:
+        """Drop the cached definitions after deferred activation changes."""
+        self._cached_definitions = None
+
+    def catalog_text(self) -> str:
+        return self._deferred.catalog() if self._deferred is not None else ""
+
     def get(self, name: str) -> Tool | None:
-        """Get a tool by name."""
-        return self._tools.get(name)
+        """Get a tool by name, including a deferred tool already loaded."""
+        tool = self._tools.get(name)
+        if tool is None and self._deferred is not None:
+            tool = self._deferred.active_tool(name)
+        return tool
+
+    def lookup(self, name: str) -> Tool | None:
+        """Get a tool by name, loaded or not (deferred tools included)."""
+        tool = self._tools.get(name)
+        if tool is None and self._deferred is not None:
+            tool = self._deferred.get(name)
+        return tool
 
     def get_runtime_context_providers(self) -> list[RuntimeContextProvider]:
         """Return tool-owned providers in stable tool-name order."""
@@ -113,6 +180,13 @@ class ToolRegistry:
 
             builtins.sort(key=self._schema_name)
             mcp_tools.sort(key=self._schema_name)
+            if self._deferred is not None:
+                mcp_tools.extend(
+                    sorted(
+                        (tool.to_schema() for tool in self._deferred.active_tools()),
+                        key=self._schema_name,
+                    )
+                )
             self._cached_definitions = builtins + mcp_tools
 
         return self._cached_definitions
@@ -216,6 +290,13 @@ class ToolRegistry:
     def tool_names(self) -> list[str]:
         """Get list of registered tool names."""
         return list(self._tools.keys())
+
+    def all_tool_names(self) -> list[str]:
+        """Registered names plus deferred names not loaded yet."""
+        names = list(self._tools)
+        if self._deferred is not None:
+            names.extend(self._deferred.names())
+        return names
 
     def __len__(self) -> int:
         return len(self._tools)

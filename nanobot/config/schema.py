@@ -435,6 +435,7 @@ class MCPServerConfig(Base):
     use_proxy: bool = False
     tool_timeout: int = 30  # seconds before a tool call is cancelled
     enabled_tools: list[str] = Field(default_factory=lambda: ["*"])  # Only register these tools; accepts raw MCP names or wrapped mcp_<server>_<tool> names; ["*"] = all capabilities (tools, resources, prompts); any restriction = only listed tools, no resources/prompts
+    description: str = ""  # Shown in the deferred tool catalog; 2-4 sentences on what this server can do
 
 
 class ComputerConnectionConfig(Base):
@@ -493,6 +494,7 @@ class ToolsConfig(Base):
         ),
     )  # allow non-local WebUI clients to install optional packages and agent skills
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
+    mcp_lazy_tools: bool = False  # Load MCP tools on demand via tool_search instead of every schema at startup
     computers: dict[str, ComputerTargetConfig] = Field(default_factory=dict)
     ssrf_whitelist: list[str] = Field(default_factory=list)  # CIDR ranges to exempt from SSRF blocking (e.g. ["100.64.0.0/10"] for Tailscale)
 
