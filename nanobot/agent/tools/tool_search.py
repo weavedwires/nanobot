@@ -95,6 +95,7 @@ class DeferredToolSet:
         self._name_terms: dict[str, set[str]] = {}
         self._lengths: dict[str, int] = {}
         self._postings: dict[str, set[str]] = {}
+        self._eager_servers: set[str] = set()
         self._holders: weakref.WeakSet[Any] = weakref.WeakSet()
 
     def __len__(self) -> int:
@@ -118,8 +119,20 @@ class DeferredToolSet:
         for term in counts:
             self._postings.setdefault(term, set()).add(name)
 
+    def add_eager(self, tool: Tool, *, server: str, server_description: str = "") -> None:
+        """List an always-loaded server in the catalog; its tool is registered normally."""
+        self._server_tools.setdefault(server, []).append(tool.name)
+        self._eager_servers.add(server)
+        description = " ".join(server_description.split())
+        if description:
+            self._server_descriptions[server] = description
+
     def remove_server(self, server: str) -> int:
         names = self._server_tools.pop(server, [])
+        if server in self._eager_servers:
+            self._eager_servers.discard(server)
+            self._server_descriptions.pop(server, None)
+            return len(names)
         for name in names:
             self._tools.pop(name, None)
             self._server_of.pop(name, None)
@@ -149,7 +162,7 @@ class DeferredToolSet:
         return sorted(self._tools)
 
     def servers(self) -> list[str]:
-        return sorted(self._server_tools)
+        return sorted(set(self._server_tools) - self._eager_servers)
 
     def server_of(self, name: str) -> str:
         return self._server_of.get(name, "")
@@ -168,25 +181,43 @@ class DeferredToolSet:
             holder.invalidate_definitions()
 
     def catalog(self) -> str:
-        """One line per server: a short description or its tool names.
+        """Catalog of connected servers: always-loaded ones and deferred ones.
 
         Deliberately independent of what is already loaded: the catalog sits in
         the system prompt, and changing it would invalidate the prompt cache on
         every search.
         """
-        if not self._tools:
-            return ""
-        lines: list[str] = []
+        eager_lines: list[str] = []
+        deferred_lines: list[str] = []
         for server in sorted(self._server_tools):
             names = self._server_tools[server]
-            count = f"{len(names)} tools"
-            description = self._server_descriptions.get(server, "")
-            if description:
-                lines.append(f"- **{server}** ({count}) — {description}")
-                continue
-            short = ", ".join(sorted(self._short_name(server, name) for name in names))
-            lines.append(f"- **{server}** ({count}): {short}")
-        return "\n".join(lines)
+            line = self._catalog_line(server, names)
+            if server in self._eager_servers:
+                eager_lines.append(line)
+            else:
+                deferred_lines.append(line)
+        sections: list[str] = []
+        if eager_lines:
+            sections.append(
+                "Loaded at startup — call these tools directly:\n" + "\n".join(eager_lines)
+            )
+        if deferred_lines:
+            sections.append(
+                "Not loaded — call `tool_search` with a short description of what you need "
+                "(e.g. \"read a file in Nextcloud\", \"create a Telegram bot in n8n\"); it "
+                "returns the matching tools and loads their definitions, so you can call them "
+                "directly on your next step. Do not guess tool names — search first.\n"
+                + "\n".join(deferred_lines)
+            )
+        return "\n\n".join(sections)
+
+    def _catalog_line(self, server: str, names: list[str]) -> str:
+        count = f"{len(names)} tools"
+        description = self._server_descriptions.get(server, "")
+        if description:
+            return f"- **{server}** ({count}) — {description}"
+        short = ", ".join(sorted(self._short_name(server, name) for name in names))
+        return f"- **{server}** ({count}): {short}"
 
     @staticmethod
     def _short_name(server: str, name: str) -> str:

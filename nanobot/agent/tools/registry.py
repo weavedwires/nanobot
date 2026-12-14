@@ -92,6 +92,29 @@ class ToolRegistry:
         self._cached_definitions = None
         return tool
 
+    def register_mcp_tool(
+        self,
+        tool: Tool,
+        *,
+        server: str,
+        server_description: str = "",
+        eager: bool = False,
+    ) -> Tool:
+        """Register a connected MCP tool according to the lazy-MCP policy."""
+        if not self._defer_new_tools:
+            self.register(tool)
+            return tool
+        deferred = self.attach_deferred(self._deferred)
+        if eager:
+            deferred.add_eager(tool, server=server, server_description=server_description)
+            self.register(tool)
+            return tool
+        deferred.add(tool, server=server, server_description=server_description)
+        if not self.has(TOOL_SEARCH_NAME):
+            self.register(ToolSearchTool(self))
+        self._cached_definitions = None
+        return tool
+
     def remove_deferred_server(self, server: str) -> int:
         if self._deferred is None:
             return 0

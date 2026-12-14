@@ -312,9 +312,70 @@ def test_system_prompt_includes_catalog_only_when_configured(tmp_path: Path) -> 
         workspace, tool_catalog=lambda: "- **nextcloud** (3 tools) — Files and Deck.",
     ).build_system_prompt()
 
-    assert "MCP tool catalog" not in without
-    assert "MCP tool catalog" in with_catalog
+    assert "MCP servers" not in without
+    assert "MCP servers" in with_catalog
     assert "**nextcloud** (3 tools)" in with_catalog
+
+
+def test_config_exposes_eager_flag() -> None:
+    config = ToolsConfig.model_validate(
+        {"mcpLazyTools": True, "mcpServers": {"context7": {"url": "http://x", "eager": True}}}
+    )
+
+    assert config.mcp_servers["context7"].eager is True
+
+
+def test_eager_server_tools_load_at_startup_and_keep_their_description() -> None:
+    registry = ToolRegistry()
+    registry.set_defer_new_tools(True)
+    registry.register_mcp_tool(
+        _FakeTool("mcp_context7_query_docs", "Query library documentation."),
+        server="context7",
+        server_description="Docs for libraries and SDKs.",
+        eager=True,
+    )
+    for tool in _nextcloud_tools():
+        registry.register_mcp_tool(
+            tool, server="nextcloud", server_description="Files and Deck.",
+        )
+
+    names = {schema["function"]["name"] for schema in registry.get_definitions()}
+    assert "mcp_context7_query_docs" in names
+    assert "mcp_nextcloud_read_file" not in names
+    assert TOOL_SEARCH_NAME in names
+    catalog = registry.catalog_text()
+    assert "Loaded at startup" in catalog
+    assert "**context7** (1 tools) — Docs for libraries and SDKs." in catalog
+    assert "Not loaded" in catalog
+    assert "**nextcloud** (3 tools)" in catalog
+
+
+def test_eager_only_setup_needs_no_search_tool() -> None:
+    registry = ToolRegistry()
+    registry.set_defer_new_tools(True)
+    registry.register_mcp_tool(
+        _FakeTool("mcp_context7_query_docs", "Query library documentation."),
+        server="context7",
+        eager=True,
+    )
+
+    names = {schema["function"]["name"] for schema in registry.get_definitions()}
+    assert names == {"mcp_context7_query_docs"}
+    assert registry.get(TOOL_SEARCH_NAME) is None
+    assert "Not loaded" not in registry.catalog_text()
+
+
+def test_eager_flag_is_ignored_without_lazy_mode() -> None:
+    registry = ToolRegistry()
+    registry.register_mcp_tool(
+        _FakeTool("mcp_context7_query_docs", "Query library documentation."),
+        server="context7",
+        server_description="Docs.",
+        eager=True,
+    )
+
+    assert registry.get("mcp_context7_query_docs") is not None
+    assert registry.catalog_text() == ""
 
 
 def test_config_exposes_lazy_flag_and_server_description() -> None:

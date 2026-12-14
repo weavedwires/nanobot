@@ -436,6 +436,7 @@ class MCPServerConfig(Base):
     tool_timeout: int = 30  # seconds before a tool call is cancelled
     enabled_tools: list[str] = Field(default_factory=lambda: ["*"])  # Only register these tools; accepts raw MCP names or wrapped mcp_<server>_<tool> names; ["*"] = all capabilities (tools, resources, prompts); any restriction = only listed tools, no resources/prompts
     description: str = ""  # Shown in the deferred tool catalog; 2-4 sentences on what this server can do
+    eager: bool = False  # With mcpLazyTools: load this server's tools at startup instead of deferring them
 
 
 class ComputerConnectionConfig(Base):

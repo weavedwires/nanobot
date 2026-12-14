@@ -1150,15 +1150,17 @@ async def connect_mcp_servers(
                     )
                     continue
                 wrapper = MCPToolWrapper(session, name, tool_def, tool_timeout=cfg.tool_timeout)
-                if registry.defer_new_tools:
-                    registry.add_deferred(
-                        wrapper, server=name, server_description=cfg.description,
-                    )
-                else:
-                    registry.register(wrapper)
+                registry.register_mcp_tool(
+                    wrapper,
+                    server=name,
+                    server_description=cfg.description,
+                    eager=cfg.eager,
+                )
                 logger.debug(
                     "MCP: {} tool '{}' from server '{}'",
-                    "deferred" if registry.defer_new_tools else "registered",
+                    "eager" if cfg.eager else (
+                        "deferred" if registry.defer_new_tools else "registered"
+                    ),
                     wrapper.name,
                     name,
                 )

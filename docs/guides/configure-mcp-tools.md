@@ -79,6 +79,12 @@ The loaded set belongs to the chat, not to the process: it is read back from the
 
 Write the `description` yourself: two to four sentences about what the server can do and when to use it. A vague or missing description pushes the agent to guess instead of searching.
 
+To keep one server's tools in every request, set `"eager": true` on it. Its tools load at startup and are listed in the catalog under `Loaded at startup` with the same `description`; `tool_search` only handles the remaining servers:
+
+```json
+{"tools": {"mcpLazyTools": true, "mcpServers": {"context7": {"command": "pnpm", "args": ["dlx", "@upstash/context7-mcp@latest"], "eager": true, "description": "Docs for libraries and SDKs."}}}}
+```
+
 ## Production notes
 
 - Prefer `enabledTools` over exposing every tool by default.
