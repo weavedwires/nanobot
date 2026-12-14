@@ -76,7 +76,7 @@ async def test_rename_reports_a_channel_that_could_not_take_the_title() -> None:
     sessions.state.mutate_metadata = AsyncMock(return_value=(True, {}))
     channel = MagicMock()
     channel.apply_session_title = AsyncMock(
-        return_value="Telegram private chats have no title to rename",
+        return_value="This chat has no topic or group name to rename",
     )
     manager = MagicMock()
     manager.get_channel.return_value = channel
@@ -90,7 +90,7 @@ async def test_rename_reports_a_channel_that_could_not_take_the_title() -> None:
     )):
         result = await tool.execute(title="Личный чат")
 
-    assert result == "Title updated. Telegram private chats have no title to rename"
+    assert result == "Title updated. This chat has no topic or group name to rename"
 
 
 @pytest.mark.asyncio

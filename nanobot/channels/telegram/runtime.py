@@ -749,6 +749,9 @@ class TelegramChannel(BaseChannel):
         except ValueError:
             return "Telegram chat id is not numeric"
         thread_id = self._topic_thread_id_from_session_key(session_key)
+        if thread_id is None and metadata:
+            with suppress(ValueError, TypeError):
+                thread_id = int(metadata.get("message_thread_id"))
         try:
             if thread_id is not None:
                 await app.bot.edit_forum_topic(
@@ -760,7 +763,7 @@ class TelegramChannel(BaseChannel):
                 return None
         except (BadRequest, TimedOut, NetworkError) as exc:
             return f"Telegram refused the title: {exc}"
-        return "Telegram private chats have no title to rename"
+        return "This chat has no topic or group name to rename"
 
     @staticmethod
     def _normalize_telegram_command(content: str) -> str:

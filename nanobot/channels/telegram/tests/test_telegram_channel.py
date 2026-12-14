@@ -3753,4 +3753,50 @@ async def test_apply_session_title_leaves_a_private_chat_untouched() -> None:
         chat_id="42", session_key="telegram:42", title="Личное",
     )
 
-    assert note == "Telegram private chats have no title to rename"
+    assert note == "This chat has no topic or group name to rename"
+
+
+@pytest.mark.asyncio
+async def test_apply_session_title_renames_a_topic_in_a_direct_chat() -> None:
+    # Bots get topics in direct messages too, and that id stays positive:
+    # the topic id, not the sign of chat_id, says the chat has a name.
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"]), MessageBus(),
+    )
+    app = _install_ready_app(channel)
+    calls: list[dict] = []
+
+    async def edit_forum_topic(**kwargs) -> bool:
+        calls.append(kwargs)
+        return True
+
+    app.bot.edit_forum_topic = edit_forum_topic
+
+    assert await channel.apply_session_title(
+        chat_id="5349292657", session_key="telegram:5349292657:topic:817047",
+        title="Ренейм сессий",
+    ) is None
+    assert calls == [
+        {"chat_id": 5349292657, "message_thread_id": 817047, "name": "Ренейм сессий"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_apply_session_title_takes_the_thread_id_from_metadata() -> None:
+    channel = TelegramChannel(
+        TelegramConfig(enabled=True, token="123:abc", allow_from=["*"]), MessageBus(),
+    )
+    app = _install_ready_app(channel)
+    calls: list[dict] = []
+
+    async def edit_forum_topic(**kwargs) -> bool:
+        calls.append(kwargs)
+        return True
+
+    app.bot.edit_forum_topic = edit_forum_topic
+
+    assert await channel.apply_session_title(
+        chat_id="5349292657", session_key="telegram:5349292657", title="Тема",
+        metadata={"message_thread_id": 42},
+    ) is None
+    assert calls == [{"chat_id": 5349292657, "message_thread_id": 42, "name": "Тема"}]
