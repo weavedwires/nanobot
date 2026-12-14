@@ -979,7 +979,8 @@ function ExecSessionRow({ event, turnActive }: { event: ToolProgressEvent; turnA
   const { t } = useTranslation();
   const commands = useContext(ExecSessionCommandsContext);
   const id = toolEventArguments(event).session_id;
-  const model = describeExecSession(event, turnActive, typeof id === "string" ? commands.get(id) : undefined, t);
+  const knownCommand = typeof id === "string" ? commands.get(id) : undefined;
+  const model = describeExecSession(event, turnActive, knownCommand, t);
   return (
     <ActivityStep
       icon={Terminal}
@@ -987,8 +988,20 @@ function ExecSessionRow({ event, turnActive }: { event: ToolProgressEvent; turnA
       tone={model.tone}
       label={formatActivityTarget(t, model.label, model.detail)}
       detail={[model.observation, model.aside].filter(Boolean).join(" · ")}
+      tooltipContent={execDetails(event, knownCommand)}
     />
   );
+}
+
+function execDetails(event: ToolProgressEvent, command: string | undefined): string {
+  const args = toolEventArguments(event);
+  const lines: string[] = [];
+  const full = command ?? (typeof args.command === "string" ? args.command : undefined);
+  if (full) lines.push(full);
+  if (typeof args.input === "string" && args.input) lines.push(args.input);
+  const outcome = event.phase === "error" ? event.error : event.result;
+  if (typeof outcome === "string" && outcome.trim()) lines.push(outcome.trim());
+  return lines.join("\n\n");
 }
 
 function ActivityTraceRow({
@@ -1031,8 +1044,16 @@ function ActivityTraceRow({
       label={trace.kind === "search" ? trace.label : formatActivityTarget(t, trace.label, trace.detail)}
       detail={trace.kind === "search" ? trace.detail : trace.aside}
       labelClassName={trace.kind === "search" && trace.detail ? "max-w-[50%]" : undefined}
+      tooltipContent={traceDetails(line, state)}
     />
   );
+}
+
+function traceDetails(line: string, state: GenericToolState | undefined): string {
+  const lines = [line];
+  if (state?.error) lines.push(state.error);
+  else if (typeof state?.result === "string" && state.result.trim()) lines.push(state.result.trim());
+  return lines.join("\n\n");
 }
 
 interface GenericToolState {

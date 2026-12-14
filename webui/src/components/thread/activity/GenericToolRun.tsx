@@ -37,6 +37,7 @@ export function GenericToolRun({ items }: { items: GenericToolRunItem[] }) {
   const { t } = useTranslation();
   const model = useMemo(() => buildModel(items, t), [items, t]);
   const action = formatActivityTarget(t, model.label, model.detail);
+  const details = useMemo(() => toolRunDetails(items), [items]);
 
   return (
     <ActivityStep
@@ -45,8 +46,21 @@ export function GenericToolRun({ items }: { items: GenericToolRunItem[] }) {
       tone={model.status === "error" ? "error" : model.status === "done" ? "success" : "active"}
       label={action}
       detail={model.aside}
+      tooltipContent={details}
     />
   );
+}
+
+function toolRunDetails(items: GenericToolRunItem[]): string {
+  const lines: string[] = [];
+  for (const item of items) {
+    const fields = item.trace.fields
+      .map((field) => `${field.key}: ${field.value}`)
+      .filter((line) => line.trim().length > 3);
+    const call = [item.trace.name, ...fields].join("\n");
+    if (!lines.includes(call)) lines.push(call);
+  }
+  return lines.join("\n\n");
 }
 
 function buildModel(items: GenericToolRunItem[], t: ReturnType<typeof useTranslation>["t"]): GenericToolRunModel {
