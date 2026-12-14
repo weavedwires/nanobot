@@ -1124,7 +1124,7 @@ class TestToolEventProgress:
             return False
 
         monkeypatch.setattr(
-            "nanobot.session.webui_turns.maybe_generate_webui_title",
+            "nanobot.session.webui_turns.maybe_generate_session_title",
             fake_generate_title,
         )
         scheduled_title: list[object] = []

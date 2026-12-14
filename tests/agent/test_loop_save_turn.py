@@ -66,7 +66,7 @@ from nanobot.session.webui_turns import (
     WEBUI_TITLE_METADATA_KEY,
     WebuiTurnCoordinator,
     clean_generated_title,
-    maybe_generate_webui_title,
+    maybe_generate_session_title,
 )
 from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_META
 
@@ -375,7 +375,7 @@ async def test_generate_webui_title_only_for_marked_webui_sessions(tmp_path: Pat
     session.add_message("assistant", "可以，我会先调整布局和视觉层级。")
     loop.sessions.save(session)
 
-    generated = await maybe_generate_webui_title(
+    generated = await maybe_generate_session_title(
         sessions=loop.sessions,
         session_key="websocket:chat-title",
         provider=loop.provider,
@@ -405,7 +405,7 @@ async def test_generate_webui_title_skips_plain_websocket_sessions(tmp_path: Pat
     session.add_message("user", "hello from a custom websocket client")
     loop.sessions.save(session)
 
-    generated = await maybe_generate_webui_title(
+    generated = await maybe_generate_session_title(
         sessions=loop.sessions,
         session_key="websocket:custom-client",
         provider=loop.provider,
@@ -430,7 +430,7 @@ async def test_generate_webui_title_ignores_command_only_sessions(tmp_path: Path
     )
     loop.sessions.save(session)
 
-    generated = await maybe_generate_webui_title(
+    generated = await maybe_generate_session_title(
         sessions=loop.sessions,
         session_key="websocket:command-title",
         provider=loop.provider,
@@ -455,7 +455,7 @@ async def test_generate_webui_title_ignores_cron_internal_turns(tmp_path: Path) 
     session.add_message("assistant", "提醒已经到期。")
     loop.sessions.save(session)
 
-    generated = await maybe_generate_webui_title(
+    generated = await maybe_generate_session_title(
         sessions=loop.sessions,
         session_key="websocket:cron-title",
         provider=loop.provider,
@@ -2553,3 +2553,59 @@ async def test_stop_during_goal_completion_publishes_one_terminal_event(tmp_path
         if stop is not None:
             await asyncio.gather(stop, return_exceptions=True)
         await loop.aclose()
+
+
+@pytest.mark.asyncio
+async def test_generate_title_for_a_telegram_session(tmp_path: Path) -> None:
+    loop = _make_full_loop(tmp_path)
+    loop.provider.chat_stream_with_retry = AsyncMock(
+        return_value=LLMResponse(content="Расписание колледжа", finish_reason="stop")
+    )
+    session = loop.sessions.get_or_create("telegram:5349292657:topic:817047")
+    session.add_message("user", "собери расписание на неделю")
+    loop.sessions.save(session)
+
+    generated = await maybe_generate_session_title(
+        sessions=loop.sessions,
+        session_key=session.key,
+        provider=loop.provider,
+        model=loop.model,
+    )
+
+    assert generated is True
+    persisted = await loop.sessions.state.read(session.key)
+    assert persisted is not None
+    assert persisted.metadata[WEBUI_TITLE_METADATA_KEY] == "Расписание колледжа"
+
+
+@pytest.mark.asyncio
+async def test_generated_title_reaches_a_channel_that_shows_it(tmp_path: Path) -> None:
+    from nanobot.agent.tools.context import RequestContext
+    from nanobot.bus.queue import MessageBus
+    from nanobot.session.webui_turns import WebuiTurnCoordinator
+
+    loop = _make_full_loop(tmp_path)
+    session = loop.sessions.get_or_create("telegram:5349292657:topic:817047")
+    session.metadata[WEBUI_TITLE_METADATA_KEY] = "Расписание"
+    loop.sessions.save(session)
+
+    channel = MagicMock()
+    channel.apply_session_title = AsyncMock(return_value=None)
+    manager = MagicMock()
+    manager.get_channel.return_value = channel
+    bus = MessageBus()
+    bus.channel_manager = manager
+    coordinator = WebuiTurnCoordinator(
+        bus=bus,
+        sessions=loop.sessions,
+        schedule_background=lambda awaitable: awaitable.close(),
+    )
+    ctx = RequestContext(
+        channel="telegram", chat_id="5349292657", session_key=session.key, metadata={},
+    )
+
+    await coordinator._apply_title_to_channel(ctx)
+
+    channel.apply_session_title.assert_awaited_once_with(
+        chat_id="5349292657", session_key=session.key, title="Расписание", metadata={},
+    )

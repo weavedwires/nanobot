@@ -254,7 +254,7 @@ def test_codex_error_details_do_not_retain_arbitrary_messages(raw: str) -> None:
 @pytest.mark.asyncio
 async def test_codex_title_omits_effort_even_with_high_chat_reasoning(monkeypatch, tmp_path) -> None:
     from nanobot.session.manager import SessionManager
-    from nanobot.session.webui_turns import maybe_generate_webui_title
+    from nanobot.session.webui_turns import maybe_generate_session_title
 
     _mock_codex_token(monkeypatch)
     requests: list[dict[str, Any]] = []
@@ -272,7 +272,7 @@ async def test_codex_title_omits_effort_even_with_high_chat_reasoning(monkeypatc
     session.add_message("user", "Explain context compaction.")
     sessions.save(session)
 
-    assert await maybe_generate_webui_title(
+    assert await maybe_generate_session_title(
         sessions=sessions, session_key=session.key,
         provider=provider, model="openai-codex/gpt-6-astra",
     )
@@ -289,7 +289,7 @@ async def test_codex_title_failure_logs_request_purpose_and_safe_upstream_detail
     monkeypatch, tmp_path,
 ) -> None:
     from nanobot.session.manager import SessionManager
-    from nanobot.session.webui_turns import maybe_generate_webui_title
+    from nanobot.session.webui_turns import maybe_generate_session_title
     from nanobot.utils.log_config import add_console_log_sink
 
     _mock_codex_token(monkeypatch)
@@ -326,7 +326,7 @@ async def test_codex_title_failure_logs_request_purpose_and_safe_upstream_detail
     logger.enable("nanobot")
     handler_id = add_console_log_sink(sink)
     try:
-        generated = await maybe_generate_webui_title(
+        generated = await maybe_generate_session_title(
             sessions=sessions, session_key=session.key,
             provider=OpenAICodexProvider(extra_body={"reasoning": {"effort": "none"}}),
             model="openai-codex/gpt-6-astra",
@@ -340,10 +340,10 @@ async def test_codex_title_failure_logs_request_purpose_and_safe_upstream_detail
     assert persisted is not None
     assert "title" not in persisted.metadata
     log, outside_log = sink.getvalue().splitlines()
-    assert "purpose=webui_title" not in outside_log
+    assert "purpose=session_title" not in outside_log
     assert f"session={session.key}" not in outside_log
     for field in (
-        "stage=codex_request", "model=gpt-6-astra", "purpose=webui_title",
+        "stage=codex_request", "model=gpt-6-astra", "purpose=session_title",
         "reasoning_effort=none", "replayed=False", "compaction_applied=False",
         "error_param=reasoning.effort", f"error_message={message}",
         "request_id=req-title-test",

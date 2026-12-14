@@ -41,7 +41,7 @@ from nanobot.providers.fallback_provider import FallbackModelObserver, FallbackM
 from nanobot.runtime_context import public_history_message
 from nanobot.session.display_history import HISTORY_GENERATION_METADATA_KEY
 from nanobot.session.history_visibility import is_hidden_history_message
-from nanobot.session.manager import Session, SessionManager
+from nanobot.session.manager import Session, SessionManager, metadata_title
 from nanobot.session.message_content import message_text
 from nanobot.session.session_messages import (
     SESSION_MESSAGE_METADATA_KEY,
@@ -153,16 +153,26 @@ def _title_inputs(session: Session) -> tuple[str, str]:
     return user_text, assistant_text
 
 
-async def maybe_generate_webui_title(
+async def maybe_generate_session_title(
     *,
     sessions: SessionManager,
     session_key: str,
     provider: LLMProvider,
     model: str,
 ) -> bool:
-    """Generate and persist a short title for a WebUI-owned session."""
+    """Generate and persist a short title for a chat that has none yet.
+
+    Every channel qualifies: the chat may be a WebUI sidebar entry, a Telegram
+    forum topic or a group, and the adapter decides whether it can show the
+    title. A plain WebSocket client that is not the WebUI keeps its own name.
+    """
     session = await sessions.state.read(session_key)
-    if session is None or session.metadata.get(WEBUI_SESSION_METADATA_KEY) is not True:
+    if session is None:
+        return False
+    if (
+        is_webui_session_key(session.key)
+        and session.metadata.get(WEBUI_SESSION_METADATA_KEY) is not True
+    ):
         return False
     if session.metadata.get(WEBUI_TITLE_USER_EDITED_METADATA_KEY) is True:
         return False
@@ -201,7 +211,7 @@ async def maybe_generate_webui_title(
     try:
         with (
             llm_usage_source("system"),
-            logger.contextualize(purpose="webui_title", session_key=session.key),
+            logger.contextualize(purpose="session_title", session_key=session.key),
         ):
             response = await provider.chat_stream_with_retry(
                 [
@@ -223,14 +233,14 @@ async def maybe_generate_webui_title(
             )
     except Exception:
         logger.opt(exception=True).debug(
-            "Failed to generate webui session title for {}", session_key
+            "Failed to generate a session title for {}", session_key
         )
         return False
 
     title = clean_generated_title(response.content)
     if not title or title.lower().startswith("error"):
         logger.debug(
-            "WebUI title generation returned no usable title for {} (finish_reason={})",
+            "Title generation returned no usable title for {} (finish_reason={})",
             session_key,
             response.finish_reason,
         )
@@ -661,8 +671,11 @@ class WebuiTurnCoordinator:
         )
 
     async def _handle_turn_completed_event(self, event: TurnCompleted) -> None:
-        if not self._is_websocket_event(event.context):
-            return
+        if self._is_websocket_event(event.context):
+            await self._handle_webui_turn_end(event)
+        self._schedule_title_update_from_event(event)
+
+    async def _handle_webui_turn_end(self, event: TurnCompleted) -> None:
         msg = self._ctx_msg(event.context)
         await self.handle_turn_end(
             msg,
@@ -691,7 +704,6 @@ class WebuiTurnCoordinator:
                     update_star_prompt("completed", turn_id=turn_id)
                 except (OSError, ValueError, TimeoutError):
                     logger.warning("Could not persist Star invitation usage")
-        self._schedule_title_update_from_event(event)
 
     async def _handle_goal_state_changed(self, event: GoalStateChanged) -> None:
         if not self._is_websocket_event(event.context):
@@ -776,28 +788,60 @@ class WebuiTurnCoordinator:
     def _schedule_title_update_from_event(self, event: TurnCompleted) -> None:
         ctx = event.context
         title_llm = event.runtime
-        if (
+        if not ctx.session_key or not isinstance(title_llm, LLMRuntime):
+            return
+        if self._is_websocket_event(ctx) and (
             ctx.metadata.get(WEBUI_SESSION_METADATA_KEY) is not True
             or ctx.session_key != webui_session_key(ctx.chat_id)
-            or not isinstance(title_llm, LLMRuntime)
         ):
             return
 
         async def _generate_title_and_notify() -> None:
-            generated = await maybe_generate_webui_title(
+            generated = await maybe_generate_session_title(
                 sessions=self.sessions,
                 session_key=ctx.session_key,
                 provider=title_llm.provider,
                 model=title_llm.model,
             )
-            if generated:
+            if not generated:
+                return
+            if self._is_websocket_event(ctx):
                 await self._publish_session_metadata_updated(
                     channel=ctx.channel,
                     chat_id=ctx.chat_id,
                     metadata=ctx.metadata,
                 )
+                return
+            await self._apply_title_to_channel(ctx)
 
         self.schedule_background(_generate_title_and_notify())
+
+    async def _apply_title_to_channel(self, ctx: Any) -> None:
+        """Carry a generated title into a channel that shows one of its own."""
+        session = await self.sessions.state.read(ctx.session_key)
+        title = metadata_title(session.metadata) if session is not None else ""
+        manager = getattr(self.bus, "channel_manager", None)
+        get_channel = getattr(manager, "get_channel", None)
+        if not title or not callable(get_channel):
+            return
+        channel = get_channel(ctx.channel)
+        apply_title = getattr(channel, "apply_session_title", None)
+        if not callable(apply_title):
+            return
+        try:
+            note = await apply_title(
+                chat_id=str(ctx.chat_id),
+                session_key=ctx.session_key,
+                title=title,
+                metadata=ctx.metadata,
+            )
+        except Exception:  # noqa: BLE001 - a generated title never fails a turn
+            logger.opt(exception=True).debug(
+                "Channel {} could not take the generated title", ctx.channel
+            )
+            return
+        if note:
+            logger.debug("Channel {} kept its own name: {}", ctx.channel, note)
 
     async def _publish_session_metadata_updated(
         self,
