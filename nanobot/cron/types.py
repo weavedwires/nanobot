@@ -44,6 +44,13 @@ class CronSchedule:
         )
 
 
+BeforeRunAction = Literal["nothing", "compact", "new"]
+
+
+def _before_run_value(value: Any) -> BeforeRunAction:
+    return value if value in ("nothing", "compact", "new") else "nothing"
+
+
 @dataclass
 class CronPayload:
     """What to do when the job runs."""
@@ -59,6 +66,8 @@ class CronPayload:
     origin_chat_id: str | None = None
     origin_metadata: dict[str, Any] = field(default_factory=dict)
     binding_version: int = 0
+    before_run: BeforeRunAction = "nothing"
+    journal: bool = True
 
     @classmethod
     def from_store_dict(cls, data: dict[str, Any]) -> CronPayload:
@@ -78,6 +87,10 @@ class CronPayload:
                 get_camel_snake(data, "originMetadata", "origin_metadata", {}) or {}
             ),
             binding_version=_store_int(get_camel_snake(data, "bindingVersion", "binding_version", 0)),
+            before_run=_before_run_value(
+                get_camel_snake(data, "beforeRun", "before_run", "nothing")
+            ),
+            journal=bool(get_camel_snake(data, "journal", "journal", True)),
         )
 
 

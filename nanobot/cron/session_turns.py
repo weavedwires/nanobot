@@ -60,6 +60,22 @@ def cron_run_id(metadata: Mapping[str, Any] | None) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def cron_before_run(metadata: Mapping[str, Any] | None) -> str:
+    trigger = cron_trigger(metadata)
+    if not trigger:
+        return "nothing"
+    value = trigger.get("before_run")
+    return value if value in {"compact", "new"} else "nothing"
+
+
+def cron_journal(metadata: Mapping[str, Any] | None) -> bool:
+    trigger = cron_trigger(metadata)
+    if not trigger:
+        return True
+    value = trigger.get("journal", True)
+    return bool(value)
+
+
 def is_bound_cron_job(job: CronJob) -> bool:
     """True for session-bound cron jobs with complete delivery context."""
     payload = job.payload

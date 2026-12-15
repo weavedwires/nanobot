@@ -65,6 +65,7 @@ from nanobot.command.router import CommandExpansion, command_text
 from nanobot.config.loader import load_config
 from nanobot.config.network import NetworkConfig
 from nanobot.config.schema import AgentDefaults, ModelPresetConfig
+from nanobot.cron.session_turns import cron_before_run, cron_journal
 from nanobot.events import NO_EVENTS, AgentEvent, EventSink
 from nanobot.execution.files import exclude_file_paths
 from nanobot.llm_usage.context import source_from_request
@@ -2123,6 +2124,7 @@ class AgentLoop:
 
         with logger.contextualize(turn_id=ctx.turn_id, session_key=ctx.session_key):
             await self._run_turn_stage(ctx, "restore", self._restore_turn)
+            await self._run_turn_stage(ctx, "before_run", self._prepare_cron_turn)
             await self._run_turn_stage(ctx, "compact", self._compact_session)
             if await self._run_turn_stage(ctx, "command", self._dispatch_command):
                 self._log_turn_completion(ctx, outcome="command")
@@ -2307,6 +2309,67 @@ class AgentLoop:
             and ctx.commit_session
         ):
             await self.sessions.state.restore_interruption(session)
+
+    async def _prepare_cron_turn(self, ctx: TurnContext) -> None:
+        """Apply a cron job's before_run action under the session turn lock."""
+        if not ctx.commit_session:
+            return
+        before_run = cron_before_run(ctx.msg.metadata)
+        if before_run == "nothing":
+            return
+        session = ctx.require_session()
+        runtime = ctx.runtime or await self.runtime_for_session(session)
+        ctx.runtime = runtime
+        journal = cron_journal(ctx.msg.metadata)
+        if before_run == "new":
+            await self._reset_session_for_cron_turn(
+                ctx, session, runtime=runtime, journal=journal,
+            )
+        elif before_run == "compact":
+            await self.consolidator.compact_idle_session(
+                ctx.session_key,
+                runtime=runtime,
+                events=ctx.events,
+                notify=False,
+                reason="manual",
+                persist=journal,
+            )
+            ctx.session = await self.sessions.state.get(ctx.session_key)
+
+    async def _reset_session_for_cron_turn(
+        self,
+        ctx: TurnContext,
+        session: Session,
+        *,
+        runtime: LLMRuntime,
+        journal: bool,
+    ) -> None:
+        snapshot = list(session.messages)
+        archive_snapshot = None
+        if journal and session.last_archived < len(snapshot):
+            archive_snapshot = dataclasses.replace(
+                session,
+                messages=snapshot,
+                metadata=dict(session.metadata),
+                provider_state=None,
+            )
+        self.discard_session_file_state(ctx.session_key)
+        await self.sessions.state.reset(session.key)
+        current = await self.sessions.state.get_header(ctx.session_key)
+        await ctx.delivery.bind_session_generation(current.generation)
+        ctx.session = await self.sessions.state.get(ctx.session_key)
+        if archive_snapshot is not None:
+            try:
+                await self.consolidator.archive_session(
+                    archive_snapshot,
+                    archive_end=len(snapshot),
+                    runtime=runtime,
+                    persist=journal,
+                )
+            except Exception:
+                logger.exception(
+                    "Cron before_run archive failed for {}", ctx.session_key,
+                )
 
     async def _compact_session(self, ctx: TurnContext) -> None:
         if not ctx.commit_session:

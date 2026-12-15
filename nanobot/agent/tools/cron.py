@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
 from nanobot.agent.tools.context import ToolContext, current_request_context
@@ -16,7 +16,7 @@ from nanobot.agent.tools.schema import (
 )
 from nanobot.cron.service import CronService
 from nanobot.cron.session_turns import is_bound_cron_job, is_cron_turn
-from nanobot.cron.types import CronJob, CronJobState, CronSchedule
+from nanobot.cron.types import BeforeRunAction, CronJob, CronJobState, CronSchedule
 
 _CRON_PARAMETERS = tool_parameters_schema(
     action=StringSchema(
@@ -45,12 +45,25 @@ _CRON_PARAMETERS = tool_parameters_schema(
         "REQUIRED when action='remove', 'update', 'enable', 'disable', or 'history'. "
         "Job ID (obtain via action='list')."
     ),
+    before_run=StringSchema(
+        "What to do with the chat session before the job's turn runs: "
+        "'nothing' (default), 'compact' (compress the existing history into a summary first), "
+        "or 'new' (clear the session and run on an empty context). "
+        "Warning: 'new' in a shared chat wipes its conversation, and 'compact'/'new' break prompt-cache reuse.",
+        enum=["nothing", "compact", "new"],
+    ),
+    journal=BooleanSchema(
+        description=(
+            "Whether history moved/compressed by before_run is written to history.jsonl for Dream "
+            "(default true). Set false to discard that history without journaling it."
+        ),
+    ),
     include_disabled=BooleanSchema(description="Include disabled jobs when action='list'."),
     limit=IntegerSchema(description="Maximum runs for action='history'; defaults to 5.", minimum=1, maximum=20),
     required=["action"],
     description=(
         "add requires exactly one schedule: every_seconds, cron_expr, or at. "
-        "update changes only supplied fields and requires name, message, or one schedule."
+        "update changes only supplied fields and requires name, message, one schedule, before_run, or journal."
     ),
 )
 
@@ -123,6 +136,9 @@ class CronTool(Tool):
             errors.append("message is required when action='add'")
         if action in {"remove", "update", "enable", "disable", "history"} and not str(params.get("job_id") or "").strip():
             errors.append(f"job_id is required when action='{action}'")
+        before_run = params.get("before_run")
+        if before_run is not None and before_run not in ("nothing", "compact", "new"):
+            errors.append("before_run must be 'nothing', 'compact', or 'new'")
         return errors
 
     async def execute(
@@ -137,18 +153,29 @@ class CronTool(Tool):
         job_id: str | None = None,
         include_disabled: bool = False,
         limit: int = 5,
+        before_run: str | None = None,
+        journal: bool | None = None,
     ) -> str:
+        if before_run is not None and before_run not in ("nothing", "compact", "new"):
+            return ToolResult.error("Error: before_run must be 'nothing', 'compact', or 'new'")
         if action == "add":
             request = current_request_context()
             if request is not None and is_cron_turn(request.metadata):
                 return ToolResult.error("Error: cannot schedule new jobs from within a cron job execution")
-            return self._add_job(name, message or "", every_seconds, cron_expr, tz, at)
+            return self._add_job(
+                name, message or "", every_seconds, cron_expr, tz, at,
+                before_run=before_run or "nothing",
+                journal=True if journal is None else journal,
+            )
         elif action == "list":
             return self._list_jobs(include_disabled=include_disabled)
         elif action == "remove":
             return self._remove_job(job_id)
         elif action == "update":
-            return self._update_job(job_id, name, message, every_seconds, cron_expr, tz, at)
+            return self._update_job(
+                job_id, name, message, every_seconds, cron_expr, tz, at,
+                before_run=before_run, journal=journal,
+            )
         elif action in {"enable", "disable"}:
             return self._set_job_enabled(job_id, enabled=action == "enable")
         elif action == "history":
@@ -163,6 +190,9 @@ class CronTool(Tool):
         cron_expr: str | None,
         tz: str | None,
         at: str | None,
+        *,
+        before_run: BeforeRunAction = "nothing",
+        journal: bool = True,
     ) -> str:
         if not message:
             return ToolResult.error(
@@ -190,6 +220,8 @@ class CronTool(Tool):
             origin_channel=origin_channel,
             origin_chat_id=origin_chat_id,
             origin_metadata=origin_metadata,
+            before_run=before_run,
+            journal=journal,
         )
         return f"Created job '{job.name}' (id: {job.id})"
 
@@ -243,10 +275,15 @@ class CronTool(Tool):
     def _update_job(
         self, job_id: str | None, name: str | None, message: str | None,
         every_seconds: int | None, cron_expr: str | None, tz: str | None, at: str | None,
+        *,
+        before_run: str | None = None,
+        journal: bool | None = None,
     ) -> str:
         if not job_id:
             return ToolResult.error("Error: job_id is required for update")
-        if all(value is None for value in (name, message, every_seconds, cron_expr, tz, at)):
+        if all(value is None for value in (
+            name, message, every_seconds, cron_expr, tz, at, before_run, journal,
+        )):
             return ToolResult.error("Error: update requires at least one changed field")
         for field, value in (("name", name), ("message", message)):
             if value is not None and not value.strip():
@@ -262,7 +299,14 @@ class CronTool(Tool):
             if isinstance(schedule, str):
                 return schedule
         try:
-            result = self._cron.update_job(job_id, name=name, message=message, schedule=schedule)
+            result = self._cron.update_job(
+                job_id,
+                name=name,
+                message=message,
+                schedule=schedule,
+                before_run=cast(BeforeRunAction, before_run) if before_run is not None else None,
+                journal=journal,
+            )
         except ValueError as exc:
             return ToolResult.error(f"Error: {exc}")
         if result == "protected":
@@ -322,6 +366,11 @@ class CronTool(Tool):
             if j.payload.kind == "system_event":
                 parts.append(f"  Purpose: {self._system_job_purpose(j)}")
                 parts.append("  Protected: visible for inspection, but cannot be removed.")
+            elif j.payload.before_run != "nothing" or not j.payload.journal:
+                parts.append(
+                    f"  Before run: {j.payload.before_run} "
+                    f"(journal: {'yes' if j.payload.journal else 'no'})"
+                )
             parts.extend(self._format_state(j.state, j.schedule))
             lines.append("\n".join(parts))
         return "Scheduled jobs:\n" + "\n".join(lines)

@@ -1010,6 +1010,7 @@ class MemoryArchiver:
         archive_end: int,
         runtime: LLMRuntime,
         input_token_budget: int,
+        persist: bool = True,
     ) -> str | None:
         """Archive a captured session prefix without mutating the session."""
         messages = [
@@ -1034,6 +1035,7 @@ class MemoryArchiver:
                 session_key=session.key,
                 previous_summary=previous_summary,
                 max_tokens=runtime.generation.max_tokens,
+                persist=persist,
             )
         prefix = Session(
             key=session.key,
@@ -1062,6 +1064,7 @@ class MemoryArchiver:
                 session_key=session.key,
                 previous_summary=previous_summary,
                 max_tokens=runtime.generation.max_tokens,
+                persist=persist,
             )
         channel = session.key.split(":", 1)[0] if ":" in session.key else None
         workspace: Path | None = None
@@ -1085,6 +1088,7 @@ class MemoryArchiver:
             request_tools=tools,
             previous_summary=previous_summary,
             input_token_budget=input_token_budget,
+            persist=persist,
         )
 
 
@@ -1225,6 +1229,7 @@ class Consolidator:
         *,
         archive_end: int,
         runtime: LLMRuntime,
+        persist: bool = True,
     ) -> str | None:
         """Archive one captured session range through the shared Memory path."""
         return await self.archiver.archive_session(
@@ -1232,6 +1237,7 @@ class Consolidator:
             archive_end=archive_end,
             runtime=runtime,
             input_token_budget=self._input_token_budget(runtime),
+            persist=persist,
         )
 
     async def compact_idle_session(
@@ -1243,6 +1249,7 @@ class Consolidator:
         events: EventSink = NO_EVENTS,
         notify: bool = False,
         reason: CompactionReason | None = None,
+        persist: bool = True,
     ) -> str | None:
         """Replace archived history with a summary checkpoint.
 
@@ -1273,7 +1280,7 @@ class Consolidator:
             archive_end = archive_start + len(messages_to_archive)
             try:
                 summary = await self.archive_session(
-                    session, archive_end=archive_end, runtime=runtime,
+                    session, archive_end=archive_end, runtime=runtime, persist=persist,
                 )
                 if summary:
                     await self.sessions.state.commit_summary(

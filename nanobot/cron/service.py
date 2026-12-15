@@ -16,6 +16,7 @@ from loguru import logger
 from nanobot.cron.binding import CronBinding, CronBindingError, binding_revision
 from nanobot.cron.session_turns import is_bound_cron_job
 from nanobot.cron.types import (
+    BeforeRunAction,
     CronJob,
     CronJobState,
     CronPayload,
@@ -453,6 +454,8 @@ class CronService:
                         "originChatId": j.payload.origin_chat_id,
                         "originMetadata": j.payload.origin_metadata,
                         "bindingVersion": j.payload.binding_version,
+                        "beforeRun": j.payload.before_run,
+                        "journal": j.payload.journal,
                     },
                     "state": {
                         "nextRunAtMs": j.state.next_run_at_ms,
@@ -771,6 +774,8 @@ class CronService:
         origin_channel: str | None = None,
         origin_chat_id: str | None = None,
         origin_metadata: dict[str, Any] | None = None,
+        before_run: BeforeRunAction = "nothing",
+        journal: bool = True,
     ) -> CronJob:
         """Add a new job."""
         _validate_schedule_for_add(schedule)
@@ -792,6 +797,8 @@ class CronService:
                 origin_channel=origin_channel,
                 origin_chat_id=origin_chat_id,
                 origin_metadata=origin_metadata or {},
+                before_run=before_run,
+                journal=journal,
             ),
             state=CronJobState(next_run_at_ms=_compute_next_run(schedule, now, self.default_timezone)),
             created_at_ms=now,
@@ -899,6 +906,8 @@ class CronService:
         channel: str | None | EllipsisType = ...,
         to: str | None | EllipsisType = ...,
         delete_after_run: bool | None = None,
+        before_run: BeforeRunAction | None = None,
+        journal: bool | None = None,
     ) -> CronJob | Literal["not_found", "protected"]:
         """Update mutable fields of an existing job. System jobs cannot be updated.
 
@@ -930,6 +939,10 @@ class CronService:
             job.payload.to = to
         if delete_after_run is not None:
             job.delete_after_run = delete_after_run
+        if before_run is not None:
+            job.payload.before_run = before_run
+        if journal is not None:
+            job.payload.journal = journal
         _normalize_agent_turn_job(job)
         self._enforce_agent_binding(job)
 

@@ -1700,6 +1700,38 @@ class TestArchivePersistence:
         assert summary is not None
         assert summary == persisted == "safe summary"
 
+    async def test_compact_persist_false_keeps_summary_without_journal(
+        self, store, mock_provider
+    ):
+        from nanobot.session.manager import SessionManager
+
+        runtime = LLMRuntime.capture(
+            mock_provider,
+            "test-model",
+            context_window_tokens=128_000,
+        )
+        consolidator = Consolidator(
+            store=store,
+            sessions=SessionManager(store.workspace),
+            build_messages=MagicMock(side_effect=_build_test_messages),
+            get_tool_definitions=MagicMock(return_value=[]),
+        )
+        sessions = consolidator.sessions
+        session = sessions.get_or_create("cli:no-journal")
+        session.add_message("user", "secret user message")
+        session.add_message("assistant", "secret reply")
+        sessions.save(session)
+        mock_provider.chat_stream_with_retry.return_value = LLMResponse(content="Summary.")
+
+        summary = await consolidator.compact_idle_session(
+            "cli:no-journal", runtime=runtime, persist=False,
+        )
+
+        assert summary == "Summary."
+        assert store.read_unprocessed_history(since_cursor=0) == []
+        refreshed = sessions.get_or_create("cli:no-journal")
+        assert refreshed.metadata["_last_summary"]["text"] == "Summary."
+
     async def test_oversized_summary_uses_history_emergency_cap(
         self, consolidator, mock_provider, store, runtime
     ):
