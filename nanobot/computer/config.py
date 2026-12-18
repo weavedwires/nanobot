@@ -36,9 +36,10 @@ class TlsConfig:
 class SshConfig:
     """Both ssh roles are described here; ``mode`` decides which half is used.
 
-    ``listen`` keeps an sshd on this side: ``listen_port`` is its port and
-    ``command`` is what a peer is allowed to run (published as ForceCommand).
-    ``connect`` dials the peer: ``host``/``user``/``port``/``identity_file``.
+    ``listen`` keeps an sshd on this side: ``listen_port`` is its port and the peer's
+    key in ``authorized_keys`` pins what it may run (``command="..."``).
+    ``connect`` dials the peer: ``host``/``user``/``port``/``identity_file``; the client
+    sends no command, the sshd on the peer picks it from the key.
 
     MCP roles are fixed and independent of the ssh role: the bot is always the
     MCP client, the computer always the MCP server.
@@ -46,7 +47,6 @@ class SshConfig:
 
     mode: SshMode | None = None
     listen_port: int = 22  # listen: sshd port on this side
-    command: list[str] = field(default_factory=list)  # connect: what to run on the peer
     host: str = ""  # connect: peer address or ssh config alias
     user: str = ""  # connect: peer login; empty = from the ssh config
     port: int = 0  # connect: ssh port; 0 = from the ssh config
@@ -110,11 +110,6 @@ class ComputerConfig:
                     raise ComputerConfigError("connection.ssh.host is required when the computer dials the bot")
                 if ssh.port and not 1 <= int(ssh.port) <= 65535:
                     raise ComputerConfigError(f"connection.ssh.port out of range: {ssh.port}")
-                if not ssh.command:
-                    raise ComputerConfigError(
-                        "connection.ssh.command is required when the computer dials the bot "
-                        "(the bot runs it; use `nanobot computer bridge`)"
-                    )
 
     @property
     def workspace_path(self) -> Path:
@@ -199,7 +194,6 @@ def load_config(path: str | Path | None = None) -> ComputerConfig:
             ssh=SshConfig(
                 mode=cast("SshMode | None", str(mode_value)) if mode_value else None,
                 listen_port=_as_int(ssh.get("listen_port"), 22),
-                command=_as_text_list(ssh.get("command")),
                 host=_as_text(ssh.get("host")),
                 user=_as_text(ssh.get("user")),
                 port=_as_int(ssh.get("port"), 0),

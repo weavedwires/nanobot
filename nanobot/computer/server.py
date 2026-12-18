@@ -158,7 +158,7 @@ def serve_stdio(config: ComputerConfig) -> None:
 
 
 def dial_command(config: ComputerConfig) -> list[str]:
-    """``ssh bot -- <command>``: the computer opens the channel to the bot itself."""
+    """``ssh bot``: the computer opens the channel; the key on the bot fixes the command."""
     ssh = config.connection.ssh
     ssh_binary = shutil.which("ssh") or "ssh"
     parts = [
@@ -176,7 +176,7 @@ def dial_command(config: ComputerConfig) -> list[str]:
     if ssh.port:
         parts += ["-p", str(ssh.port)]
     target = f"{ssh.user}@{ssh.host}" if ssh.user else ssh.host
-    return [*parts, target, "--", *ssh.command]
+    return [*parts, target]
 
 
 def serve_dialing_bot(config: ComputerConfig) -> None:

@@ -60,12 +60,25 @@ def _systemctl(*args: str, check: bool = True) -> subprocess.CompletedProcess[st
     return result
 
 
-def force_command_hint(config_path: Path, python: str) -> str:
-    """sshd snippet that lets a peer run only the stdio server, nothing else."""
+def authorized_key_hint(command: str) -> str:
+    """An authorized_keys entry whose key may only run ``command``."""
     return (
-        "  Match User <peer-user>\n"
-        f"    ForceCommand {python} -m nanobot.computer.server --stdio --config {config_path}"
+        f'command="{command}",no-pty,no-port-forwarding,no-agent-forwarding,'
+        "no-X11-forwarding ssh-ed25519 AAAA… user@host"
     )
+
+
+def force_command_hint(config_path: Path, python: str) -> str:
+    """authorized_keys entry that lets the bot's key run only the stdio server."""
+    return authorized_key_hint(
+        f"{python} -m nanobot.computer.server --stdio --config {config_path}"
+    )
+
+
+def bridge_command_hint() -> str:
+    """authorized_keys entry for the key a computer dials the bot with: only the bridge."""
+    binary = shutil.which("nanobot") or "nanobot"
+    return authorized_key_hint(f"{binary} computer host bridge")
 
 
 def install(*, config_path: Path, python: str | None = None, name: str = UNIT_NAME,

@@ -487,8 +487,7 @@ class ComputerConnectionConfig(Base):
     user: str = ""  # ssh: login on the peer
     port: int = 0  # ssh: ssh port on the peer; 0 = take it from the ssh config
     identity_file: str = ""  # ssh: optional private key
-    command: list[str] = Field(default_factory=list)  # connect: run on the peer; listen: run here
-    env: dict[str, str] = Field(default_factory=dict)  # extra environment for that command
+    env: dict[str, str] = Field(default_factory=dict)  # extra environment for the local transport process
     options: list[str] = Field(default_factory=list)  # extra ssh -o entries
 
 
