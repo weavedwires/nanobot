@@ -99,6 +99,24 @@ def test_search_ranks_the_matching_server_first() -> None:
     assert bots and bots[0].name == "mcp_n8n_create_telegram_bot"
 
 
+def test_search_matches_server_description_words() -> None:
+    registry = ToolRegistry()
+    registry.add_deferred(
+        _FakeTool("mcp_email_send_email", "Send an email message via SMTP."),
+        server="email",
+        server_description="Почта Mail.ru: письма, черновики, вложения.",
+    )
+    registry.add_deferred(
+        _FakeTool("mcp_grep_search_github", "Search public GitHub repositories."),
+        server="grep",
+        server_description="Поиск по коду публичных GitHub-репозиториев.",
+    )
+
+    found = registry.deferred.search("почта mail.ru")
+
+    assert found and found[0].name == "mcp_email_send_email"
+
+
 def test_search_respects_limit_and_unknown_queries() -> None:
     _, deferred = _filled_registry()
 

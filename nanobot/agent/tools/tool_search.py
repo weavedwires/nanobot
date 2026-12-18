@@ -30,7 +30,7 @@ MAX_SEARCH_LIMIT = 20
 _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _SEARCH_RESULT_RE = re.compile(r"^- ([A-Za-z0-9_-]+) \(", re.MULTILINE)
 _NAME_WEIGHT = 1.5
-_SERVER_WEIGHT = 1.4
+_SERVER_TERM_WEIGHT = 0.8
 _PHRASE_WEIGHT = 6.0
 _BM25_K1 = 1.2
 _BM25_B = 0.75
@@ -91,6 +91,7 @@ class DeferredToolSet:
         self._server_of: dict[str, str] = {}
         self._server_tools: dict[str, list[str]] = {}
         self._server_descriptions: dict[str, str] = {}
+        self._server_terms: dict[str, set[str]] = {}
         self._term_counts: dict[str, Counter[str]] = {}
         self._name_terms: dict[str, set[str]] = {}
         self._lengths: dict[str, int] = {}
@@ -112,11 +113,14 @@ class DeferredToolSet:
         description = " ".join(server_description.split())
         if description:
             self._server_descriptions[server] = description
+            self._server_terms[server] = set(search_words(description))
         counts = Counter(search_words(name) + search_words(tool.description))
         self._term_counts[name] = counts
         self._name_terms[name] = set(search_words(name))
         self._lengths[name] = max(1, sum(counts.values()))
         for term in counts:
+            self._postings.setdefault(term, set()).add(name)
+        for term in self._server_terms.get(server, ()):
             self._postings.setdefault(term, set()).add(name)
 
     def add_eager(self, tool: Tool, *, server: str, server_description: str = "") -> None:
@@ -126,17 +130,20 @@ class DeferredToolSet:
         description = " ".join(server_description.split())
         if description:
             self._server_descriptions[server] = description
+            self._server_terms[server] = set(search_words(description))
 
     def remove_server(self, server: str) -> int:
         names = self._server_tools.pop(server, [])
         if server in self._eager_servers:
             self._eager_servers.discard(server)
             self._server_descriptions.pop(server, None)
+            self._server_terms.pop(server, None)
             return len(names)
+        server_terms = self._server_terms.get(server, set())
         for name in names:
             self._tools.pop(name, None)
             self._server_of.pop(name, None)
-            for term in self._term_counts.pop(name, {}):
+            for term in [*self._term_counts.pop(name, {}), *server_terms]:
                 posting = self._postings.get(term)
                 if posting is not None:
                     posting.discard(name)
@@ -145,6 +152,7 @@ class DeferredToolSet:
             self._name_terms.pop(name, None)
             self._lengths.pop(name, None)
         self._server_descriptions.pop(server, None)
+        self._server_terms.pop(server, None)
         if names:
             self._invalidate()
         return len(names)
@@ -239,25 +247,25 @@ class DeferredToolSet:
         scores: dict[str, float] = {}
         for name, counts in self._term_counts.items():
             length = self._lengths[name]
+            server = self._server_of[name]
+            server_terms = self._server_terms.get(server, set())
             score = 0.0
             for term in terms:
-                frequency = counts.get(term, 0)
-                if not frequency:
-                    continue
                 document_frequency = len(self._postings.get(term, ()))
                 idf = math.log(1 + (total - document_frequency + 0.5) / (document_frequency + 0.5))
-                norm = _BM25_K1 * (1 - _BM25_B + _BM25_B * length / average_length)
-                score += idf * frequency * (_BM25_K1 + 1) / (frequency + norm)
-                if term in self._name_terms[name]:
-                    score += idf * _NAME_WEIGHT
+                frequency = counts.get(term, 0)
+                if frequency:
+                    norm = _BM25_K1 * (1 - _BM25_B + _BM25_B * length / average_length)
+                    score += idf * frequency * (_BM25_K1 + 1) / (frequency + norm)
+                    if term in self._name_terms[name]:
+                        score += idf * _NAME_WEIGHT
+                if term in server_terms:
+                    score += idf * _SERVER_TERM_WEIGHT
             if score <= 0:
                 continue
-            server = self._server_of[name]
-            description = self._server_descriptions.get(server, "").lower()
-            if description and any(term in description for term in terms):
-                score *= _SERVER_WEIGHT
             tool = self._tools[name]
-            haystack = f"{name} {tool.description}".lower()
+            description = self._server_descriptions.get(server, "")
+            haystack = f"{name} {tool.description} {description}".lower()
             if len(phrase) > 2 and phrase in haystack:
                 score += _PHRASE_WEIGHT
             scores[name] = score
