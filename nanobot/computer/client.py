@@ -284,6 +284,3 @@ class _StdioSession:
                     return
                 await asyncio.sleep(0.5)
                 self._ready = asyncio.Event()
-            finally:
-                if self._ready is not None and self._stopping:
-                    return
