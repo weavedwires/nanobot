@@ -139,8 +139,8 @@ class RemoteComputer:
         return [*parts, target]
 
     def attach_command(self) -> list[str]:
-        """``attach``: the bridge socket appears to the MCP client as this process's stdio."""
-        return ["nanobot", "computer", "host", "attach"]
+        """``attach``: this computer's bridge socket appears as the MCP client's stdio."""
+        return ["nanobot", "computer", "host", "attach", "--identity", self.name]
 
     def _stdio_params(self) -> Any:
         from mcp import StdioServerParameters

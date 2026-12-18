@@ -57,7 +57,9 @@ def test_ssh_listen_needs_nothing_but_the_mode() -> None:
     target = _target(type="ssh", mode="listen")
 
     assert target.validate() is None
-    assert target.attach_command() == ["nanobot", "computer", "host", "attach"]
+    assert target.attach_command() == [
+        "nanobot", "computer", "host", "attach", "--identity", "box",
+    ]
 
 
 def test_ssh_connect_sends_no_remote_command() -> None:

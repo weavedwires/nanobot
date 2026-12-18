@@ -55,7 +55,8 @@ def test_add_http_detects_https(tmp_path: Path) -> None:
     assert _machines(config)["box"]["connection"]["type"] == "https"
 
 
-def test_add_ssh_connect_registers_the_dialing_side(tmp_path: Path) -> None:
+def test_add_ssh_connect_registers_the_dialing_side(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = _agent_config(tmp_path)
 
     result = runner.invoke(
@@ -69,6 +70,32 @@ def test_add_ssh_connect_registers_the_dialing_side(tmp_path: Path) -> None:
     assert connection["mode"] == "connect"
     assert connection["host"] == "192.168.1.50"
     assert connection["port"] == 2222
+    identity_file = connection.get("identityFile") or connection.get("identity_file")
+    assert Path(identity_file).is_file()
+    assert "ssh-ed25519 " in result.output
+    assert "host init ssh listener" in result.output
+
+
+def test_add_ssh_connect_gives_each_computer_its_own_key(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    config = _agent_config(tmp_path)
+
+    for name in ("laptop", "box"):
+        runner.invoke(
+            app,
+            ["client", "add", "ssh", "connect", name, "--host", name, "--user", "u", "-c", str(config)],
+        )
+
+    machines = _machines(config)
+
+    def identity(machine: dict) -> Path:
+        connection = machine["connection"]
+        return Path(connection.get("identityFile") or connection.get("identity_file"))
+
+    first = identity(machines["laptop"])
+    second = identity(machines["box"])
+    assert first != second
+    assert first.read_text(encoding="utf-8") != second.read_text(encoding="utf-8")
 
 
 def test_add_ssh_listen_registers_the_listening_side(tmp_path: Path) -> None:
@@ -78,6 +105,24 @@ def test_add_ssh_listen_registers_the_listening_side(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert _machines(config)["phone"]["connection"]["mode"] == "listen"
+
+
+def test_add_ssh_listen_pins_the_computers_key(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    config = _agent_config(tmp_path)
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestComputerKey comp@box"
+
+    result = runner.invoke(
+        app, ["client", "add", "ssh", "listen", "phone", key, "-c", str(config)]
+    )
+
+    assert result.exit_code == 0, result.output
+    lines = (home / ".ssh" / "authorized_keys").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert "computer host bridge --identity phone" in lines[0]
+    assert lines[0].endswith(key)
 
 
 def test_add_keeps_the_rest_of_the_config(tmp_path: Path) -> None:
@@ -90,7 +135,8 @@ def test_add_keeps_the_rest_of_the_config(tmp_path: Path) -> None:
     assert loaded.agents.defaults.model == "test"
 
 
-def test_list_and_remove(tmp_path: Path) -> None:
+def test_list_and_remove(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = _agent_config(tmp_path)
     runner.invoke(app, ["client", "add", "http", "box", "http://box:8380", "-c", str(config)])
     runner.invoke(app, ["client", "add", "ssh", "connect", "lap", "--host", "lap", "--user", "u", "-c", str(config)])

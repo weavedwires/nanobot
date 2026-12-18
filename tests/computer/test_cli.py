@@ -85,7 +85,10 @@ def test_init_ssh_listener_needs_no_token(tmp_path: Path) -> None:
     assert config.token == ""
 
 
-def test_init_ssh_connect_records_the_bot(tmp_path: Path) -> None:
+def test_init_ssh_connect_records_the_bot(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
     target = _config(tmp_path)
 
     result = runner.invoke(
@@ -100,8 +103,44 @@ def test_init_ssh_connect_records_the_bot(tmp_path: Path) -> None:
     assert config.connection.ssh.host == "bot.example"
     assert config.connection.ssh.user == "ai-agent"
     assert not hasattr(config.connection.ssh, "command")
+    assert config.connection.ssh.identity_file.startswith(str(home / ".nanobot" / "computer" / "keys"))
+    assert Path(config.connection.ssh.identity_file).is_file()
     assert "dials ai-agent@bot.example" in result.output
-    assert "computer host bridge" in result.output
+    assert "ssh-ed25519 " in result.output
+    assert "client add ssh listen" in result.output
+
+
+def test_init_ssh_listener_pins_a_given_key(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    target = _config(tmp_path)
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestBotKey bot@laptop"
+
+    result = runner.invoke(
+        app,
+        ["host", "init", "ssh", "listener", key, "--config", str(target),
+         "--workspace", str(tmp_path)],
+    )
+
+    assert result.exit_code == 0, result.output
+    lines = (home / ".ssh" / "authorized_keys").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith('command="')
+    assert "-m nanobot.computer.server --stdio --config" in lines[0]
+    assert key in lines[0]
+    assert "no-pty" in lines[0]
+
+
+def test_init_ssh_listener_rejects_a_broken_key(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        ["host", "init", "ssh", "listener", "not-a-key", "--config", str(_config(tmp_path)),
+         "--workspace", str(tmp_path)],
+    )
+
+    assert result.exit_code == 2
+    assert not _config(tmp_path).exists()
 
 
 def test_init_ssh_connect_requires_the_bot(tmp_path: Path) -> None:
