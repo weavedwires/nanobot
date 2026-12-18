@@ -61,14 +61,15 @@ def test_add_ssh_connect_registers_the_dialing_side(tmp_path: Path, monkeypatch)
 
     result = runner.invoke(
         app,
-        ["client", "add", "ssh", "connect", "laptop", "--host", "192.168.1.50", "--user", "danya",
-         "--ssh-port", "2222", "-c", str(config)],
+        ["client", "add", "ssh", "connect", "laptop", "danya@192.168.1.50:2222",
+         "-c", str(config)],
     )
 
     assert result.exit_code == 0, result.output
     connection = _machines(config)["laptop"]["connection"]
     assert connection["mode"] == "connect"
     assert connection["host"] == "192.168.1.50"
+    assert connection["user"] == "danya"
     assert connection["port"] == 2222
     identity_file = connection.get("identityFile") or connection.get("identity_file")
     assert Path(identity_file).is_file()
@@ -83,7 +84,7 @@ def test_add_ssh_connect_gives_each_computer_its_own_key(tmp_path: Path, monkeyp
     for name in ("laptop", "box"):
         runner.invoke(
             app,
-            ["client", "add", "ssh", "connect", name, "--host", name, "--user", "u", "-c", str(config)],
+            ["client", "add", "ssh", "connect", name, f"u@{name}", "-c", str(config)],
         )
 
     machines = _machines(config)
@@ -139,7 +140,7 @@ def test_list_and_remove(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config = _agent_config(tmp_path)
     runner.invoke(app, ["client", "add", "http", "box", "http://box:8380", "-c", str(config)])
-    runner.invoke(app, ["client", "add", "ssh", "connect", "lap", "--host", "lap", "--user", "u", "-c", str(config)])
+    runner.invoke(app, ["client", "add", "ssh", "connect", "lap", "u@lap", "-c", str(config)])
 
     listed = runner.invoke(app, ["client", "list", "-c", str(config)])
 
