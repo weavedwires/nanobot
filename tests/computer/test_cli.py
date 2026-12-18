@@ -6,16 +6,23 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from nanobot.cli.computer import app
+from nanobot.computer.addresses import LocalAddress
 from nanobot.computer.config import ComputerConfigError, load_config
 
 runner = CliRunner()
+
+_ADDRESSES = (
+    LocalAddress("eth0", "192.168.1.100"),
+    LocalAddress("eth0", "2001:db8::1"),
+)
 
 
 def _config(tmp_path: Path) -> Path:
     return tmp_path / "computer.json"
 
 
-def test_init_http_takes_a_port(tmp_path: Path) -> None:
+def test_init_http_takes_a_port(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("nanobot.cli.computer.local_addresses", lambda: list(_ADDRESSES))
     target = _config(tmp_path)
 
     result = runner.invoke(
@@ -26,11 +33,14 @@ def test_init_http_takes_a_port(tmp_path: Path) -> None:
     config = load_config(target)
     assert config.connection.type == "http"
     assert config.connection.port == 9000
+    assert config.connection.listen == "0.0.0.0"
     assert config.token
-    command = next(
+    commands = [
         line for line in result.output.splitlines() if "client add http" in line
-    )
-    assert f"http://127.0.0.1:9000 {config.token}" in command
+    ]
+    assert len(commands) == 2
+    assert f"http://192.168.1.100:9000 {config.token}" in commands[0]
+    assert f"http://[2001:db8::1]:9000 {config.token}" in commands[1]
 
 
 def test_init_http_refuses_to_overwrite(tmp_path: Path) -> None:
@@ -45,7 +55,8 @@ def test_init_http_refuses_to_overwrite(tmp_path: Path) -> None:
     assert "already exists" in result.output
 
 
-def test_init_https_writes_the_certificates(tmp_path: Path) -> None:
+def test_init_https_writes_the_certificates(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("nanobot.cli.computer.local_addresses", lambda: list(_ADDRESSES))
     target = _config(tmp_path)
     cert = tmp_path / "cert.pem"
     key = tmp_path / "key.pem"
@@ -62,10 +73,11 @@ def test_init_https_writes_the_certificates(tmp_path: Path) -> None:
     config = load_config(target)
     assert config.connection.type == "https"
     assert config.connection.tls.certfile == str(cert)
-    command = next(
+    commands = [
         line for line in result.output.splitlines() if "client add http" in line
-    )
-    assert f"https://127.0.0.1:9443 {config.token}" in command
+    ]
+    assert f"https://192.168.1.100:9443 {config.token}" in commands[0]
+    assert f"https://[2001:db8::1]:9443 {config.token}" in commands[1]
 
 
 def test_init_https_rejects_a_missing_certificate(tmp_path: Path) -> None:

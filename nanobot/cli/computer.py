@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
 
+from nanobot.computer.addresses import local_addresses
 from nanobot.computer.config import (
     CONFIG_FILENAME,
     DEFAULT_LISTEN,
@@ -41,16 +42,30 @@ def _fail(message: str) -> NoReturn:
     raise typer.Exit(code=2)
 
 
-def _client_add_command(config: ComputerConfig, name: str) -> str:
+def _bot_urls(config: ComputerConfig) -> list[str]:
     conn = config.connection
     scheme = "https" if conn.type == "https" or conn.tls.enabled else "http"
-    host = "127.0.0.1" if conn.listen in {"0.0.0.0", "::"} else conn.listen
-    return f"nanobot computer client add http {name} {scheme}://{host}:{conn.port} {config.token}"
+    addresses = local_addresses()
+    hosts = [address.with_port(conn.port) for address in addresses]
+    if not hosts:
+        hosts = [f"127.0.0.1:{conn.port}"]
+    return [f"{scheme}://{host}" for host in hosts]
 
 
-def _client_ssh_command(ssh_port: int, name: str) -> str:
+def _client_add_command(config: ComputerConfig, name: str, url: str) -> str:
+    return f"nanobot computer client add http {name} {url} {config.token}"
+
+
+def _client_ssh_commands(ssh_port: int, name: str) -> list[str]:
     port = "" if ssh_port == 22 else f":{ssh_port}"
-    return f"nanobot computer client add ssh connect {name} {getpass.getuser()}@{socket.gethostname()}{port}"
+    hosts = [address.address for address in local_addresses() if not address.is_ipv6]
+    if not hosts:
+        hosts = ["127.0.0.1"]
+    user = getpass.getuser()
+    return [
+        f"nanobot computer client add ssh connect {name} {user}@{host}{port}"
+        for host in hosts
+    ]
 
 
 def _write(kind: ConnectionType, path: Path | None, listen: str, port: int,
@@ -66,7 +81,9 @@ def _write(kind: ConnectionType, path: Path | None, listen: str, port: int,
     typer.echo(f"work: {config.workspace_path}")
     typer.echo("")
     typer.echo("On the bot:")
-    typer.echo(_client_add_command(config, socket.gethostname().split(".")[0] or "computer"))
+    name = socket.gethostname().split(".")[0] or "computer"
+    for url in _bot_urls(config):
+        typer.echo(_client_add_command(config, name, url))
 
 
 def _target(text: str) -> Any:
@@ -196,7 +213,9 @@ def init_https(
     typer.echo(f"tls:  {certfile}")
     typer.echo("")
     typer.echo("On the bot:")
-    typer.echo(_client_add_command(loaded, socket.gethostname().split(".")[0] or "computer"))
+    name = socket.gethostname().split(".")[0] or "computer"
+    for url in _bot_urls(loaded):
+        typer.echo(_client_add_command(loaded, name, url))
 
 
 @ssh_init_app.command("listener")
@@ -227,7 +246,9 @@ def init_ssh_listener(
     typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer serve --stdio`)")
     typer.echo("")
     typer.echo("On the bot:")
-    typer.echo(_client_ssh_command(ssh_port, socket.gethostname().split(".")[0] or "computer"))
+    name = socket.gethostname().split(".")[0] or "computer"
+    for command in _client_ssh_commands(ssh_port, name):
+        typer.echo(command)
     resolved = Path(target).expanduser().resolve()
     listened = _listen(server_command(resolved, sys.executable), public_key)
     typer.echo("")

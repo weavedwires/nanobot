@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 
-DEFAULT_LISTEN = "127.0.0.1"
+DEFAULT_LISTEN = "0.0.0.0"
 DEFAULT_PORT = 8380
 CONFIG_FILENAME = "computer.json"
 
@@ -114,10 +114,6 @@ class ComputerConfig:
     @property
     def workspace_path(self) -> Path:
         return Path(self.workspace).expanduser().resolve()
-
-    @property
-    def is_loopback(self) -> bool:
-        return self.connection.listen in {"127.0.0.1", "::1", "localhost"}
 
     def as_dict(self, *, hide_token: bool = False) -> dict[str, object]:
         payload = asdict(self)
