@@ -647,8 +647,9 @@
   }
   @media (max-width: 639px) {
     .thread-message-viewport {
-      --thread-top-clearance: 6px;
-      --thread-top-fade-height: 22px;
+      --thread-top-clearance: 4px;
+      --thread-top-fade-height: 12px;
+      --thread-composer-fade-height: 1rem;
     }
   }
   .thread-message-end-gap {

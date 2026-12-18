@@ -48,12 +48,12 @@ for (const { width, dark } of [{ width: 360, dark: false }, { width: 314, dark: 
       await expect(usage).toBeFocused();
 
       const scroller = page.locator(".thread-message-viewport");
-      await expect(scroller).toHaveCSS("--thread-top-clearance", "6px");
-      await expect(scroller).toHaveCSS("--thread-top-fade-height", "22px");
+      await expect(scroller).toHaveCSS("--thread-top-clearance", "4px");
+      await expect(scroller).toHaveCSS("--thread-top-fade-height", "12px");
       const mask = await scroller.evaluate(node => getComputedStyle(node).maskImage);
-      expect(mask).toContain("6px");
-      expect(mask).toContain("22px");
-      expect(mask).toContain("calc(100% - 36px)");
+      expect(mask).toContain("4px");
+      expect(mask).toContain("12px");
+      expect(mask).toContain("calc(100% - 16px)");
       await page.evaluate(() => document.fonts.ready);
       await expect.poll(() => scroller.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(100);
       await expect.poll(() => scroller.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1);

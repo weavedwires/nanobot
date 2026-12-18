@@ -1290,7 +1290,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
             "thread-layout mx-auto grid min-h-full w-full",
             hasThreadLayout
               ? "h-full"
-              : "max-w-[72rem] px-3 pb-[env(safe-area-inset-bottom)] pt-0 sm:px-4 sm:py-12",
+              : "max-w-[72rem] px-3 pt-0 sm:px-4 sm:py-12",
           )}
         >
           {hasMessages ? (
@@ -1375,7 +1375,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
               <div
                 className={cn(
                   hasThreadLayout
-                    ? "px-3 pb-[calc(0.25rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+                    ? "px-3 pb-1 sm:px-4 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
                     : "",
                 )}
               >
