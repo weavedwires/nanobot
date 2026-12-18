@@ -45,6 +45,10 @@ class ChangeComputerTool(Tool):
         self._registry = registry
 
     @property
+    def registry(self) -> ComputerRegistry:
+        return self._registry
+
+    @property
     def name(self) -> str:
         return "change_computer"
 
@@ -163,7 +167,12 @@ def apply_computer_routing(ctx: ToolContext, registry: ToolRegistry) -> None:
     config = ctx.config
     if not getattr(config, "computers", None):
         return
-    machines = ComputerRegistry.from_tools_config(config)
+    changer = registry.get("change_computer")
+    machines = (
+        changer.registry
+        if isinstance(changer, ChangeComputerTool)
+        else ComputerRegistry.from_tools_config(config)
+    )
     watcher = ReachabilityWatcher(ctx.bus)
     for name in sorted(COMPUTER_ROUTED_TOOLS):
         tool = registry.get(name)

@@ -169,6 +169,30 @@ def test_change_computer_is_only_enabled_when_machines_are_configured() -> None:
     assert ChangeComputerTool.enabled(with_machine) is True
 
 
+def test_routing_shares_the_change_computer_registry() -> None:
+    from nanobot.agent.tools.computers import ChangeComputerTool, ComputerRoutedTool, apply_computer_routing
+    from nanobot.agent.tools.context import ToolContext
+    from nanobot.agent.tools.registry import ToolRegistry
+    from nanobot.config.schema import ToolsConfig
+
+    ctx = ToolContext(
+        config=ToolsConfig.model_validate(
+            {"computers": {"box": {"connection": {"type": "http", "url": "http://x:1"}}}}
+        ),
+        workspace=".",
+    )
+    changer = ChangeComputerTool(_Registry({"box": _Remote("box")}))
+    registry = ToolRegistry()
+    registry.register(changer)
+    registry.register(_LocalTool())
+
+    apply_computer_routing(ctx, registry)
+
+    routed = registry.get("exec")
+    assert isinstance(routed, ComputerRoutedTool)
+    assert routed._registry is changer.registry  # noqa: SLF001
+
+
 def test_routing_wraps_every_routed_tool_once() -> None:
     from nanobot.agent.tools.computers import ComputerRoutedTool, apply_computer_routing
     from nanobot.agent.tools.context import ToolContext
