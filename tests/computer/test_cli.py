@@ -99,8 +99,9 @@ def test_init_ssh_connect_records_the_bot(tmp_path: Path) -> None:
     assert config.connection.ssh.mode == "connect"
     assert config.connection.ssh.host == "bot.example"
     assert config.connection.ssh.user == "ai-agent"
-    assert config.connection.ssh.command == ["nanobot", "computer", "bridge"]
+    assert not hasattr(config.connection.ssh, "command")
     assert "dials ai-agent@bot.example" in result.output
+    assert "computer host bridge" in result.output
 
 
 def test_init_ssh_connect_requires_the_bot(tmp_path: Path) -> None:
@@ -152,9 +153,10 @@ def test_force_command_hint_pins_the_stdio_server(tmp_path: Path) -> None:
 
     hint = force_command_hint(tmp_path / "computer.json", "/opt/venv/bin/python")
 
-    assert "Match User" in hint
-    assert "ForceCommand /opt/venv/bin/python -m nanobot.computer.server --stdio" in hint
+    assert hint.startswith('command="')
+    assert "/opt/venv/bin/python -m nanobot.computer.server --stdio" in hint
     assert str(tmp_path / "computer.json") in hint
+    assert "no-pty" in hint
 
 
 def test_missing_config_fails_with_a_hint(tmp_path: Path) -> None:

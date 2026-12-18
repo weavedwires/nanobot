@@ -111,13 +111,18 @@ def test_missing_certificate_is_rejected(tmp_path: Path) -> None:
         load_config(_write(tmp_path, mutate))
 
 
-def test_ssh_connect_needs_a_command(tmp_path: Path) -> None:
+def test_ssh_connect_needs_no_command(tmp_path: Path) -> None:
     def mutate(payload):
         payload["connection"]["type"] = "ssh"
-        payload["connection"]["ssh"] = {"mode": "connect", "host": "bot", "user": "bot"}
+        payload["connection"]["ssh"] = {
+            "mode": "connect", "host": "bot", "user": "bot",
+            "command": ["nanobot", "computer", "bridge"],
+        }
 
-    with pytest.raises(ComputerConfigError, match="ssh.command is required"):
-        load_config(_write(tmp_path, mutate))
+    config = load_config(_write(tmp_path, mutate))
+
+    assert config.connection.ssh.host == "bot"
+    assert not hasattr(config.connection.ssh, "command")
 
 
 def test_ssh_mode_must_be_known(tmp_path: Path) -> None:

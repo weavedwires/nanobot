@@ -106,9 +106,6 @@ class RemoteComputer:
                 return None
             if not conn.host.strip():
                 return f"{self.name}: connection.host is required when the bot dials"
-
-            if conn.mode == "connect" and not (conn.command or self.ssh_command()):
-                return f"{self.name}: connection.command must not be empty"
             return None
         return f"{self.name}: unknown connection.type {conn.type!r}"
 
@@ -121,7 +118,7 @@ class RemoteComputer:
         return {"Authorization": f"Bearer {self.token}"} if self.token else {}
 
     def ssh_command(self) -> list[str]:
-        """``ssh host -- <computer command>``: MCP runs over the session's stdin/stdout."""
+        """``ssh host``: the peer's sshd runs its forced command; MCP uses stdin/stdout."""
         conn = self.connection
         ssh_binary = shutil.which("ssh") or "ssh"
         parts = [
@@ -139,15 +136,11 @@ class RemoteComputer:
         if conn.port:
             parts += ["-p", str(conn.port)]
         target = f"{conn.user}@{conn.host}" if conn.user else conn.host
-        command = conn.command or ["nanobot", "computer", "serve", "--stdio"]
-        return [*parts, target, "--", *command]
+        return [*parts, target]
 
     def attach_command(self) -> list[str]:
         """``attach``: the bridge socket appears to the MCP client as this process's stdio."""
-        command = list(self.connection.command or [])
-        if command:
-            return command
-        return ["nanobot", "computer", "attach"]
+        return ["nanobot", "computer", "host", "attach"]
 
     def _stdio_params(self) -> Any:
         from mcp import StdioServerParameters

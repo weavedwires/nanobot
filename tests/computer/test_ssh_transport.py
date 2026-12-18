@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -18,10 +19,13 @@ pytestmark = pytest.mark.skipif(
 
 
 def _fake_ssh(bin_dir: Path) -> Path:
-    """An ``ssh`` that runs the remote command locally, like sshd would."""
+    """An ``ssh`` that runs the forced command from FAKE_SSH_COMMAND, like sshd would.
+
+    The real client passes no remote command; the key's ``command=`` picks it.
+    """
     bin_dir.mkdir(parents=True, exist_ok=True)
     script = bin_dir / "ssh"
-    script.write_text('#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n')
+    script.write_text('#!/bin/sh\nexec sh -c "$FAKE_SSH_COMMAND"\n')
     script.chmod(0o755)
     return script
 
@@ -43,6 +47,12 @@ def _target(tmp_path: Path, monkeypatch) -> tuple[RemoteComputer, Path]:
     payload["connection"]["ssh"] = {"mode": "listen", "listen_port": 22}
     cfg_path.write_text(json.dumps(payload), encoding="utf-8")
 
+    forced = " ".join(
+        shlex.quote(part)
+        for part in (
+            sys.executable, "-m", "nanobot.computer.server", "--stdio", "--config", str(cfg_path),
+        )
+    )
     target = RemoteComputer(
         name="box",
         timeout=20,
@@ -51,10 +61,11 @@ def _target(tmp_path: Path, monkeypatch) -> tuple[RemoteComputer, Path]:
             mode="connect",
             host="bot.invalid",
             user="bot",
-            command=[
-                sys.executable, "-m", "nanobot.computer.server", "--stdio", "--config", str(cfg_path),
-            ],
-            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+            env={
+                **os.environ,
+                "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+                "FAKE_SSH_COMMAND": forced,
+            },
         ),
     )
     return target, work
@@ -102,7 +113,7 @@ def test_ssh_transport_close_is_idempotent(tmp_path: Path, monkeypatch) -> None:
     assert target._worker is None  # noqa: SLF001
 
 
-def test_ssh_transport_fails_when_the_remote_command_dies(tmp_path: Path, monkeypatch) -> None:
+def test_ssh_transport_fails_when_the_forced_command_dies(tmp_path: Path, monkeypatch) -> None:
     _fake_ssh(tmp_path / "bin")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
     target = RemoteComputer(
@@ -110,7 +121,10 @@ def test_ssh_transport_fails_when_the_remote_command_dies(tmp_path: Path, monkey
         timeout=5,
         connection=ComputerConnectionConfig(
             type="ssh", mode="connect", host="bot.invalid", user="bot",
-            command=[sys.executable, "-c", "raise SystemExit(3)"],
+            env={
+                **os.environ,
+                "FAKE_SSH_COMMAND": f"{shlex.quote(sys.executable)} -c 'raise SystemExit(3)'",
+            },
         ),
     )
 

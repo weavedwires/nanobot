@@ -98,7 +98,7 @@ def test_bearer_auth_lets_the_health_probe_through() -> None:
     assert seen == ["/healthz"]
 
 
-def test_dial_command_dials_the_bot_with_the_configured_command(tmp_path: Path) -> None:
+def test_dial_command_dials_the_bot_without_a_command(tmp_path: Path) -> None:
     path, _ = init_config(tmp_path / "computer.json", workspace=str(tmp_path))
     import json
 
@@ -109,7 +109,6 @@ def test_dial_command_dials_the_bot_with_the_configured_command(tmp_path: Path) 
         "host": "bot.example",
         "user": "bot",
         "port": 2222,
-        "command": ["nanobot", "computer", "bridge", "--socket", "/run/x.sock"],
     }
     path.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -117,9 +116,8 @@ def test_dial_command_dials_the_bot_with_the_configured_command(tmp_path: Path) 
 
     assert "bot@bot.example" in command
     assert command[command.index("-p") + 1] == "2222"
-    assert command[command.index("--") + 1:] == [
-        "nanobot", "computer", "bridge", "--socket", "/run/x.sock",
-    ]
+    assert command[-1] == "bot@bot.example"
+    assert "--" not in command
 
 
 @pytest.mark.parametrize("mode", ["listen"])

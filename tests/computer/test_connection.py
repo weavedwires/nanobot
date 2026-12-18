@@ -56,25 +56,16 @@ def test_ssh_listen_needs_nothing_but_the_mode() -> None:
     target = _target(type="ssh", mode="listen")
 
     assert target.validate() is None
-    assert target.attach_command() == ["nanobot", "computer", "attach"]
+    assert target.attach_command() == ["nanobot", "computer", "host", "attach"]
 
 
-def test_ssh_listen_accepts_an_explicit_attach_command() -> None:
-    target = _target(
-        type="ssh", mode="listen",
-        command=["/opt/venv/bin/python", "-m", "nanobot.cli", "computer", "attach"],
-    )
-
-    assert target.attach_command() == [
-        "/opt/venv/bin/python", "-m", "nanobot.cli", "computer", "attach",
-    ]
-
-
-def test_ssh_connect_defaults_to_the_stdio_server_command() -> None:
+def test_ssh_connect_sends_no_remote_command() -> None:
     target = _target(type="ssh", mode="connect", host="box", user="danya")
 
-    assert target.ssh_command()[-3:] == ["computer", "serve", "--stdio"]
-    assert target.ssh_command()[target.ssh_command().index("--") + 1] == "nanobot"
+    command = target.ssh_command()
+    assert command[-1] == "danya@box"
+    assert "--" not in command
+    assert "computer" not in " ".join(command)
 
 
 def test_ssh_env_is_forwarded_to_the_transport() -> None:
@@ -106,18 +97,9 @@ def test_ssh_alias_needs_no_user_or_port() -> None:
     assert "ru1" in command
     assert "-p" not in command
     assert not any("@" in part for part in command)
-    assert command[command.index("--") + 1:] == ["nanobot", "computer", "serve", "--stdio"]
+    assert "--" not in command
+    assert command[-1] == "ru1"
     assert "127.0.0.1" not in " ".join(command)
-
-
-def test_ssh_command_uses_a_custom_daemon_command() -> None:
-    target = _target(
-        type="ssh", mode="connect", host="box", user="danya",
-        command=["/opt/nanobot/.venv/bin/python", "-m", "nanobot.computer.server", "--stdio"],
-    )
-
-    assert target.ssh_command()[-2:] == ["nanobot.computer.server", "--stdio"]
-    assert "/opt/nanobot/.venv/bin/python" in target.ssh_command()
 
 
 def test_computer_config_accepts_ssh_listen(tmp_path) -> None:

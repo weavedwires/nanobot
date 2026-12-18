@@ -72,9 +72,10 @@ def _write(kind: ConnectionType, path: Path | None, listen: str, port: int,
 
 
 def _write_ssh(mode: str, path: Path | None, workspace: str | None, host: str, user: str,
-               port: int, command: list[str], force: bool) -> None:
+               port: int, force: bool) -> None:
     try:
         from nanobot.computer.config import ComputerConfig, ConnectionConfig, SshConfig, TlsConfig
+        from nanobot.computer.service import bridge_command_hint, force_command_hint
 
         target = config_path(path)
         if target.exists() and not force:
@@ -86,7 +87,6 @@ def _write_ssh(mode: str, path: Path | None, workspace: str | None, host: str, u
             host=host,
             user=user,
             port=port,
-            command=list(command),
         )
         config = ComputerConfig(
             token="",
@@ -105,9 +105,13 @@ def _write_ssh(mode: str, path: Path | None, workspace: str | None, host: str, u
     if mode == "listen":
         typer.echo("")
         typer.echo("This machine is the ssh listen side; on the bot set mode = connect.")
+        typer.echo("Allow the bot's key in ~/.ssh/authorized_keys:")
+        typer.echo(force_command_hint(target, sys.executable))
     else:
         typer.echo("")
-        typer.echo(f"dials {user}@{host}:{port}: " + " ".join(command or ["nanobot", "computer", "bridge"]))
+        typer.echo(f"dials {user}@{host}:{port}")
+        typer.echo("Allow this machine's key in the bot's ~/.ssh/authorized_keys:")
+        typer.echo(bridge_command_hint())
 
 
 @init_app.command("http")
@@ -170,10 +174,15 @@ def init_ssh_listener(
         _fail(str(exc))
     typer.echo(f"wrote {target}")
     typer.echo(f"work: {cfg.workspace_path}")
-    typer.echo(f"sshd: port {ssh_port} (system sshd; the bot runs `nanobot computer serve --stdio`)")
+    typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer serve --stdio`)")
     typer.echo("")
     typer.echo("On the bot:")
     typer.echo(_agent_snippet(cfg, socket.gethostname().split(".")[0] or "computer"))
+    from nanobot.computer.service import force_command_hint
+
+    typer.echo("")
+    typer.echo("Allow the bot's key in ~/.ssh/authorized_keys:")
+    typer.echo(force_command_hint(config_path(config), sys.executable))
 
 
 @ssh_init_app.command("connect")
@@ -182,14 +191,11 @@ def init_ssh_connect(
     user: str = typer.Option(..., "--user", help="ssh login on the bot"),
     ssh_port: int = typer.Option(22, "--ssh-port", help="ssh port on the bot"),
     workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
-    command: list[str] = typer.Option(
-        ["nanobot", "computer", "bridge"], "--command", help="command the bot runs for the channel",
-    ),
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
     force: bool = typer.Option(False, "--force", help="overwrite the config"),
 ) -> None:
     """This machine dials the bot over ssh and serves MCP over that channel."""
-    _write_ssh("connect", config, workspace, host, user, ssh_port, command, force)
+    _write_ssh("connect", config, workspace, host, user, ssh_port, force)
 
 
 init_app.add_typer(ssh_init_app, name="ssh")
@@ -240,7 +246,7 @@ def setup(
     ssh = loaded.connection.ssh
     if loaded.connection.type == "ssh" and ssh.mode == "listen":
         typer.echo("")
-        typer.echo("This machine is the ssh listen side; allow the bot to run only the server:")
+        typer.echo("This machine is the ssh listen side; allow the bot's key in ~/.ssh/authorized_keys:")
         typer.echo(force_command_hint(config_path(config), sys.executable))
 
 
@@ -395,6 +401,10 @@ def add_ssh_connect(
     """Register a machine the bot dials over ssh."""
     _add(name, config, {"type": "ssh", "mode": "connect", "host": host, "user": user,
                         "port": ssh_port}, timeout, notify_interval)
+    from nanobot.computer.service import authorized_key_hint
+
+    typer.echo("Allow the bot's key in the computer's ~/.ssh/authorized_keys:")
+    typer.echo(authorized_key_hint("nanobot computer serve --stdio"))
 
 
 @ssh_add_app.command("listen")
@@ -406,6 +416,10 @@ def add_ssh_listen(
 ) -> None:
     """Register a machine that dials the bot over ssh."""
     _add(name, config, {"type": "ssh", "mode": "listen"}, timeout, notify_interval)
+    from nanobot.computer.service import bridge_command_hint
+
+    typer.echo("Allow the computer's key in ~/.ssh/authorized_keys:")
+    typer.echo(bridge_command_hint())
 
 
 add_app.add_typer(ssh_add_app, name="ssh")
