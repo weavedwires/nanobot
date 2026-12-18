@@ -35,3 +35,14 @@ def test_both_sides_derive_the_same_path(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
 
     assert socket_path.socket_dir() / "bridge.sock" == socket_path.default_socket_path()
+
+
+def test_each_computer_gets_its_own_socket(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+
+    first = socket_path.socket_path("laptop")
+    second = socket_path.socket_path("box")
+
+    assert first == tmp_path / "nanobot-computer" / "laptop.sock"
+    assert first != second
+    assert socket_path.socket_path() == socket_path.default_socket_path()

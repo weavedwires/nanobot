@@ -60,25 +60,34 @@ def _systemctl(*args: str, check: bool = True) -> subprocess.CompletedProcess[st
     return result
 
 
-def authorized_key_hint(command: str) -> str:
+def authorized_key_hint(command: str, public_key: str = "ssh-ed25519 AAAA… user@host") -> str:
     """An authorized_keys entry whose key may only run ``command``."""
-    return (
-        f'command="{command}",no-pty,no-port-forwarding,no-agent-forwarding,'
-        "no-X11-forwarding ssh-ed25519 AAAA… user@host"
+    escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+    options = (
+        f'command="{escaped}",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding'
     )
+    return f"{options} {public_key}"
+
+
+def server_command(config_path: Path, python: str) -> str:
+    """What the bot's key runs on a computer whose sshd listens for it."""
+    return f"{python} -m nanobot.computer.server --stdio --config {config_path}"
 
 
 def force_command_hint(config_path: Path, python: str) -> str:
     """authorized_keys entry that lets the bot's key run only the stdio server."""
-    return authorized_key_hint(
-        f"{python} -m nanobot.computer.server --stdio --config {config_path}"
-    )
+    return authorized_key_hint(server_command(config_path, python))
 
 
-def bridge_command_hint() -> str:
-    """authorized_keys entry for the key a computer dials the bot with: only the bridge."""
+def bridge_command(identity: str) -> str:
+    """What a computer's key runs on the bot: the bridge of that one computer."""
     binary = shutil.which("nanobot") or "nanobot"
-    return authorized_key_hint(f"{binary} computer host bridge")
+    return f"{binary} computer host bridge --identity {identity}"
+
+
+def bridge_command_hint(identity: str) -> str:
+    """authorized_keys entry for the key a computer dials the bot with: only its bridge."""
+    return authorized_key_hint(bridge_command(identity))
 
 
 def install(*, config_path: Path, python: str | None = None, name: str = UNIT_NAME,

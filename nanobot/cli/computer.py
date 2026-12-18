@@ -71,47 +71,47 @@ def _write(kind: ConnectionType, path: Path | None, listen: str, port: int,
     typer.echo(_agent_snippet(config, socket.gethostname().split(".")[0] or "computer"))
 
 
-def _write_ssh(mode: str, path: Path | None, workspace: str | None, host: str, user: str,
-               port: int, force: bool) -> None:
+def _write_ssh_connect(path: Path | None, workspace: str | None, host: str, user: str,
+                       port: int, force: bool) -> None:
+    from nanobot.computer.config import ComputerConfig, ConnectionConfig, SshConfig, TlsConfig
+    from nanobot.computer.keys import IdentityError, ensure_key
+
+    target = config_path(path)
+    if target.exists() and not force:
+        _fail(f"config already exists: {target} (use --force to overwrite and rotate the token)")
+    ssh = SshConfig(mode="connect", host=host, user=user, port=port)
+    config = ComputerConfig(
+        token="",
+        workspace=str(workspace or Path.home()),
+        connection=ConnectionConfig(type="ssh", listen=DEFAULT_LISTEN, port=DEFAULT_PORT,
+                                    tls=TlsConfig(), ssh=ssh),
+    )
     try:
-        from nanobot.computer.config import ComputerConfig, ConnectionConfig, SshConfig, TlsConfig
-        from nanobot.computer.service import bridge_command_hint, force_command_hint
-
-        target = config_path(path)
-        if target.exists() and not force:
-            raise ComputerConfigError(
-                f"config already exists: {target} (use --force to overwrite and rotate the token)"
-            )
-        ssh = SshConfig(
-            mode=mode,  # type: ignore[arg-type]
-            host=host,
-            user=user,
-            port=port,
-        )
-        config = ComputerConfig(
-            token="",
-            workspace=str(workspace or Path.home()),
-            connection=ConnectionConfig(type="ssh", listen=DEFAULT_LISTEN, port=DEFAULT_PORT,
-                                        tls=TlsConfig(), ssh=ssh),
-        )
         config.validate()
-        from nanobot.computer import config as config_module
+    except ComputerConfigError as exc:
+        _fail(str(exc))
+    identity = socket.gethostname().split(".")[0] or "computer"
+    try:
+        key, public, created = ensure_key(identity)
+    except (IdentityError, OSError) as exc:
+        _fail(str(exc))
+    ssh.identity_file = str(key)
+    from nanobot.computer import config as config_module
 
+    try:
         config_module.write_config(config, path, force=True)
     except ComputerConfigError as exc:
         _fail(str(exc))
     typer.echo(f"wrote {target}")
     typer.echo(f"work: {config.workspace_path}")
-    if mode == "listen":
-        typer.echo("")
-        typer.echo("This machine is the ssh listen side; on the bot set mode = connect.")
-        typer.echo("Allow the bot's key in ~/.ssh/authorized_keys:")
-        typer.echo(force_command_hint(target, sys.executable))
-    else:
-        typer.echo("")
-        typer.echo(f"dials {user}@{host}:{port}")
-        typer.echo("Allow this machine's key in the bot's ~/.ssh/authorized_keys:")
-        typer.echo(bridge_command_hint())
+    typer.echo(f"key:  {key} ({'created' if created else 'existing'})")
+    typer.echo(f"dials {user}@{host}:{port}")
+    typer.echo("")
+    typer.echo("Public key of this computer (add it on the bot):")
+    typer.echo(public)
+    typer.echo("")
+    typer.echo("On the bot:")
+    typer.echo(f"nanobot computer client add ssh listen <name> '{public}'")
 
 
 @init_app.command("http")
@@ -160,12 +160,21 @@ def init_https(
 
 @ssh_init_app.command("listener")
 def init_ssh_listener(
+    public_key: str = typer.Argument(None, help="public key of the bot to pin in authorized_keys"),
     workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
     ssh_port: int = typer.Option(22, "--ssh-port", help="port of this machine's sshd"),
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
     force: bool = typer.Option(False, "--force", help="overwrite the config"),
 ) -> None:
     """This machine keeps an sshd; the bot dials in and runs the MCP server here."""
+    from nanobot.computer.keys import IdentityError, install_authorized_key, normalize_public_key
+    from nanobot.computer.service import force_command_hint, server_command
+
+    if public_key:
+        try:
+            public_key = normalize_public_key(public_key)
+        except IdentityError as exc:
+            _fail(str(exc))
     try:
         target, cfg = init_config(
             config, workspace=workspace, connection_type="ssh", force=force, ssh_mode="listen",
@@ -178,11 +187,20 @@ def init_ssh_listener(
     typer.echo("")
     typer.echo("On the bot:")
     typer.echo(_agent_snippet(cfg, socket.gethostname().split(".")[0] or "computer"))
-    from nanobot.computer.service import force_command_hint
-
-    typer.echo("")
-    typer.echo("Allow the bot's key in ~/.ssh/authorized_keys:")
-    typer.echo(force_command_hint(config_path(config), sys.executable))
+    resolved = Path(target).expanduser().resolve()
+    command = server_command(resolved, sys.executable)
+    if public_key:
+        try:
+            keys_file, added = install_authorized_key(command, public_key)
+        except (IdentityError, OSError) as exc:
+            _fail(str(exc))
+        typer.echo("")
+        typer.echo(f"authorized_keys: {keys_file} ({'added' if added else 'already present'})")
+        typer.echo(force_command_hint(resolved, sys.executable))
+    else:
+        typer.echo("")
+        typer.echo("Allow the bot's key in ~/.ssh/authorized_keys (or pass it as the argument):")
+        typer.echo(force_command_hint(resolved, sys.executable))
 
 
 @ssh_init_app.command("connect")
@@ -195,7 +213,7 @@ def init_ssh_connect(
     force: bool = typer.Option(False, "--force", help="overwrite the config"),
 ) -> None:
     """This machine dials the bot over ssh and serves MCP over that channel."""
-    _write_ssh("connect", config, workspace, host, user, ssh_port, force)
+    _write_ssh_connect(config, workspace, host, user, ssh_port, force)
 
 
 init_app.add_typer(ssh_init_app, name="ssh")
@@ -283,21 +301,25 @@ def control(
 @host_app.command("bridge")
 def bridge(
     socket: str = typer.Option("", "--socket", help="override the derived bridge socket (debugging)"),
+    identity: str = typer.Option("", "--identity", help="computer name; picks its own bridge socket"),
 ) -> None:
     """Listen side of an ssh channel: sshd runs this, the bot attaches to the socket."""
     from nanobot.computer.bridge import run_bridge
+    from nanobot.computer.socket_path import socket_path
 
-    run_bridge(socket or None)
+    run_bridge(socket or socket_path(identity or None))
 
 
 @host_app.command("attach")
 def attach(
     socket: str = typer.Option("", "--socket", help="override the derived bridge socket (debugging)"),
+    identity: str = typer.Option("", "--identity", help="computer name; picks its own bridge socket"),
 ) -> None:
     """Bot side: present the bridged channel to the MCP client as stdio."""
     from nanobot.computer.bridge import run_attach
+    from nanobot.computer.socket_path import socket_path
 
-    run_attach(socket or None)
+    run_attach(socket or socket_path(identity or None))
 
 
 @host_app.command("show")
@@ -398,28 +420,60 @@ def add_ssh_connect(
     notify_interval: float = typer.Option(15.0, "--notify-interval", help="seconds between pings after a failure"),
     config: str = typer.Option(None, "--config", "-c", help="agent config path"),
 ) -> None:
-    """Register a machine the bot dials over ssh."""
-    _add(name, config, {"type": "ssh", "mode": "connect", "host": host, "user": user,
-                        "port": ssh_port}, timeout, notify_interval)
-    from nanobot.computer.service import authorized_key_hint
+    """Register a machine the bot dials over ssh: creates its own key for it."""
+    from nanobot.computer.keys import IdentityError, ensure_key
 
-    typer.echo("Allow the bot's key in the computer's ~/.ssh/authorized_keys:")
-    typer.echo(authorized_key_hint("nanobot computer serve --stdio"))
+    try:
+        key, public, created = ensure_key(name)
+    except (IdentityError, OSError) as exc:
+        _fail(str(exc))
+    _add(name, config, {"type": "ssh", "mode": "connect", "host": host, "user": user,
+                        "port": ssh_port, "identity_file": str(key)}, timeout, notify_interval)
+    typer.echo(f"key: {key} ({'created' if created else 'existing'})")
+    typer.echo("Public key of the bot for this computer:")
+    typer.echo(public)
+    typer.echo("")
+    typer.echo("On the computer:")
+    typer.echo(f"nanobot computer host init ssh listener '{public}'")
 
 
 @ssh_add_app.command("listen")
 def add_ssh_listen(
     name: str = typer.Argument(..., help="machine name used by change_computer"),
+    public_key: str = typer.Argument(None, help="public key of the computer to pin in authorized_keys"),
     timeout: float = typer.Option(10.0, "--timeout", help="seconds per call"),
     notify_interval: float = typer.Option(15.0, "--notify-interval", help="seconds between pings after a failure"),
     config: str = typer.Option(None, "--config", "-c", help="agent config path"),
 ) -> None:
-    """Register a machine that dials the bot over ssh."""
-    _add(name, config, {"type": "ssh", "mode": "listen"}, timeout, notify_interval)
-    from nanobot.computer.service import bridge_command_hint
+    """Register a machine that dials the bot over ssh: pins its key to its own bridge."""
+    from nanobot.computer.keys import (
+        IdentityError,
+        install_authorized_key,
+        normalize_public_key,
+    )
+    from nanobot.computer.service import bridge_command, bridge_command_hint
+    from nanobot.computer.socket_path import check_identity
 
-    typer.echo("Allow the computer's key in ~/.ssh/authorized_keys:")
-    typer.echo(bridge_command_hint())
+    try:
+        check_identity(name)
+    except ValueError as exc:
+        _fail(str(exc))
+    if public_key:
+        try:
+            public_key = normalize_public_key(public_key)
+        except IdentityError as exc:
+            _fail(str(exc))
+    _add(name, config, {"type": "ssh", "mode": "listen"}, timeout, notify_interval)
+    if public_key:
+        try:
+            keys_file, added = install_authorized_key(bridge_command(name), public_key)
+        except (IdentityError, OSError) as exc:
+            _fail(str(exc))
+        typer.echo(f"authorized_keys: {keys_file} ({'added' if added else 'already present'})")
+        typer.echo(bridge_command_hint(name))
+    else:
+        typer.echo("Allow the computer's key in ~/.ssh/authorized_keys:")
+        typer.echo(bridge_command_hint(name))
 
 
 add_app.add_typer(ssh_add_app, name="ssh")
