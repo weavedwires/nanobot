@@ -27,7 +27,10 @@ def test_init_http_takes_a_port(tmp_path: Path) -> None:
     assert config.connection.type == "http"
     assert config.connection.port == 9000
     assert config.token
-    assert '"computers"' in result.output
+    command = next(
+        line for line in result.output.splitlines() if "client add http" in line
+    )
+    assert f"http://127.0.0.1:9000 {config.token}" in command
 
 
 def test_init_http_refuses_to_overwrite(tmp_path: Path) -> None:
@@ -59,6 +62,10 @@ def test_init_https_writes_the_certificates(tmp_path: Path) -> None:
     config = load_config(target)
     assert config.connection.type == "https"
     assert config.connection.tls.certfile == str(cert)
+    command = next(
+        line for line in result.output.splitlines() if "client add http" in line
+    )
+    assert f"https://127.0.0.1:9443 {config.token}" in command
 
 
 def test_init_https_rejects_a_missing_certificate(tmp_path: Path) -> None:
