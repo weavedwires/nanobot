@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import socket
 import sys
@@ -40,19 +41,16 @@ def _fail(message: str) -> NoReturn:
     raise typer.Exit(code=2)
 
 
-def _agent_snippet(config: ComputerConfig, name: str) -> str:
+def _client_add_command(config: ComputerConfig, name: str) -> str:
     conn = config.connection
     scheme = "https" if conn.type == "https" or conn.tls.enabled else "http"
     host = "127.0.0.1" if conn.listen in {"0.0.0.0", "::"} else conn.listen
-    connection: dict[str, Any] = {
-        "type": conn.type,
-        "token": "" if conn.type == "ssh" else config.token,
-        "url": "" if conn.type == "ssh" else f"{scheme}://{host}:{conn.port}",
-    }
-    if conn.type == "ssh":
-        connection["mode"] = "connect" if conn.ssh.mode == "listen" else "listen"
-    payload: dict[str, Any] = {"timeout": 10, "connection": connection}
-    return json.dumps({"tools": {"computers": {name: payload}}}, indent=2)
+    return f"nanobot computer client add http {name} {scheme}://{host}:{conn.port} {config.token}"
+
+
+def _client_ssh_command(ssh_port: int, name: str) -> str:
+    port = "" if ssh_port == 22 else f":{ssh_port}"
+    return f"nanobot computer client add ssh connect {name} {getpass.getuser()}@{socket.gethostname()}{port}"
 
 
 def _write(kind: ConnectionType, path: Path | None, listen: str, port: int,
@@ -67,8 +65,8 @@ def _write(kind: ConnectionType, path: Path | None, listen: str, port: int,
     typer.echo(f"wrote {target}")
     typer.echo(f"work: {config.workspace_path}")
     typer.echo("")
-    typer.echo("Register this machine on the bot:")
-    typer.echo(_agent_snippet(config, socket.gethostname().split(".")[0] or "computer"))
+    typer.echo("On the bot:")
+    typer.echo(_client_add_command(config, socket.gethostname().split(".")[0] or "computer"))
 
 
 def _target(text: str) -> Any:
@@ -189,13 +187,16 @@ def init_https(
     payload["connection"]["tls"] = {"enabled": True, "certfile": certfile, "keyfile": keyfile}
     target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     try:
-        load_config(target)
+        loaded = load_config(target)
     except ComputerConfigError as exc:
         target.unlink(missing_ok=True)
         _fail(str(exc))
     typer.echo(f"wrote {target}")
-    typer.echo(f"work: {cfg.workspace_path}")
+    typer.echo(f"work: {loaded.workspace_path}")
     typer.echo(f"tls:  {certfile}")
+    typer.echo("")
+    typer.echo("On the bot:")
+    typer.echo(_client_add_command(loaded, socket.gethostname().split(".")[0] or "computer"))
 
 
 @ssh_init_app.command("listener")
@@ -226,7 +227,7 @@ def init_ssh_listener(
     typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer serve --stdio`)")
     typer.echo("")
     typer.echo("On the bot:")
-    typer.echo(_agent_snippet(cfg, socket.gethostname().split(".")[0] or "computer"))
+    typer.echo(_client_ssh_command(ssh_port, socket.gethostname().split(".")[0] or "computer"))
     resolved = Path(target).expanduser().resolve()
     listened = _listen(server_command(resolved, sys.executable), public_key)
     typer.echo("")
@@ -428,7 +429,7 @@ def _add(name: str, path: str | None, connection: dict[str, Any], timeout: float
 def add_http(
     name: str = typer.Argument(..., help="machine name used by change_computer"),
     url: str = typer.Argument(..., help="http(s)://host:port of the machine"),
-    token: str = typer.Option("", "--token", help="bearer token printed by `nanobot computer init`"),
+    token: str = typer.Argument("", help="bearer token printed by `nanobot computer host init http|https`"),
     timeout: float = typer.Option(10.0, "--timeout", help="seconds per call"),
     notify_interval: float = typer.Option(15.0, "--notify-interval", help="seconds between pings after a failure"),
     config: str = typer.Option(None, "--config", "-c", help="agent config path"),

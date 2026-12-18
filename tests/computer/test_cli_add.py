@@ -36,7 +36,7 @@ def test_add_http_registers_the_machine(tmp_path: Path) -> None:
     config = _agent_config(tmp_path)
 
     result = runner.invoke(
-        app, ["client", "add", "http", "box", "http://10.0.0.5:8380", "--token", "t", "-c", str(config)]
+        app, ["client", "add", "http", "box", "http://10.0.0.5:8380", "t", "-c", str(config)]
     )
 
     assert result.exit_code == 0, result.output
