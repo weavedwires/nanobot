@@ -93,7 +93,7 @@ def test_init_ssh_connect_records_the_bot(tmp_path: Path, monkeypatch) -> None:
 
     result = runner.invoke(
         app,
-        ["host", "init", "ssh", "connect", "--host", "bot.example", "--user", "ai-agent",
+        ["host", "init", "ssh", "connect", "ai-agent@bot.example:2222",
          "--config", str(target), "--workspace", str(tmp_path)],
     )
 
@@ -102,10 +102,11 @@ def test_init_ssh_connect_records_the_bot(tmp_path: Path, monkeypatch) -> None:
     assert config.connection.ssh.mode == "connect"
     assert config.connection.ssh.host == "bot.example"
     assert config.connection.ssh.user == "ai-agent"
+    assert config.connection.ssh.port == 2222
     assert not hasattr(config.connection.ssh, "command")
     assert config.connection.ssh.identity_file.startswith(str(home / ".nanobot" / "computer" / "keys"))
     assert Path(config.connection.ssh.identity_file).is_file()
-    assert "dials ai-agent@bot.example" in result.output
+    assert "dials ai-agent@bot.example:2222" in result.output
     assert "ssh-ed25519 " in result.output
     assert "client add ssh listen" in result.output
 
@@ -150,7 +151,7 @@ def test_init_ssh_connect_requires_the_bot(tmp_path: Path) -> None:
     )
 
     assert result.exit_code != 0
-    assert "host" in result.output
+    assert "target" in result.output
 
 
 def test_show_hides_the_token_by_default(tmp_path: Path) -> None:
