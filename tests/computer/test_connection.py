@@ -70,6 +70,16 @@ def test_ssh_connect_sends_no_remote_command() -> None:
     assert "computer" not in " ".join(command)
 
 
+def test_ssh_daemon_sends_the_server_command() -> None:
+    target = _target(type="ssh", mode="connect", host="box", user="danya", daemon=True)
+
+    command = target.ssh_command()
+
+    assert command[command.index("--") + 1 :] == [
+        "nanobot", "computer", "host", "serve", "--stdio",
+    ]
+
+
 def test_ssh_env_is_forwarded_to_the_transport() -> None:
     target = _target(
         type="ssh", mode="connect", host="box", user="danya",

@@ -138,7 +138,7 @@ class RemoteComputer:
         return {"Authorization": f"Bearer {self.token}"} if self.token else {}
 
     def ssh_command(self) -> list[str]:
-        """``ssh host``: the peer's sshd runs its forced command; MCP uses stdin/stdout."""
+        """``ssh host``: the daemon command is sent by the client; MCP uses stdin/stdout."""
         conn = self.connection
         ssh_binary = shutil.which("ssh") or "ssh"
         parts = [
@@ -156,6 +156,11 @@ class RemoteComputer:
         if conn.port:
             parts += ["-p", str(conn.port)]
         target = f"{conn.user}@{conn.host}" if conn.user else conn.host
+        if conn.daemon:
+            return [
+                *parts, target, "--",
+                "nanobot", "computer", "host", "serve", "--stdio",
+            ]
         return [*parts, target]
 
     def _ssh_target(self) -> str:
