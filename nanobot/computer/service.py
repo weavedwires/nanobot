@@ -1,7 +1,8 @@
-"""Install and control the computer side as a per-user system service."""
+"""Install and control the computer side as a per-user service (systemd on Linux, a logon launcher on Windows)."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -14,13 +15,54 @@ class ServiceError(RuntimeError):
     """Raised when the service cannot be installed or controlled."""
 
 
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
 def unit_path(name: str = UNIT_NAME) -> Path:
     return Path.home() / ".config" / "systemd" / "user" / f"{name}.service"
 
 
+def launcher_path(name: str = UNIT_NAME) -> Path:
+    return Path.home() / ".nanobot" / f"{name}.cmd"
+
+
+def startup_path(name: str = UNIT_NAME) -> Path:
+    appdata = os.environ.get("APPDATA")
+    root = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+    return root / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / f"{name}.cmd"
+
+
+def _windowless(python: str) -> str:
+    candidate = Path(python).with_name("pythonw.exe")
+    return str(candidate) if _is_windows() and candidate.is_file() else python
+
+
+def render_windows_launcher(*, config_path: Path, python: str, name: str = UNIT_NAME) -> str:
+    return "\r\n".join(
+        [
+            "@echo off",
+            f"rem nanobot computer side ({name}): file and shell tools over MCP",
+            f'"{_windowless(python)}" -m nanobot.computer.server --config "{config_path}"',
+            "",
+        ]
+    )
+
+
+def _spawn_detached(launcher: Path) -> None:
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen(
+        ["cmd", "/c", str(launcher)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        close_fds=True,
+    )
+
+
 def _systemd_quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
 
 def render_unit(*, config_path: Path, python: str, name: str = UNIT_NAME) -> str:
     workdir = Path.home()
@@ -105,6 +147,19 @@ def bridge_command_hint(identity: str) -> str:
 def install(*, config_path: Path, python: str | None = None, name: str = UNIT_NAME,
             start_now: bool = True) -> Path:
     interpreter = python or sys.executable
+    if _is_windows():
+        launcher = launcher_path(name)
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_text(
+            render_windows_launcher(config_path=config_path, python=interpreter, name=name),
+            encoding="utf-8",
+        )
+        startup = startup_path(name)
+        startup.parent.mkdir(parents=True, exist_ok=True)
+        startup.write_bytes(launcher.read_bytes())
+        if start_now:
+            _spawn_detached(launcher)
+        return launcher
     target = unit_path(name)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(render_unit(config_path=config_path, python=interpreter, name=name), encoding="utf-8")
@@ -116,6 +171,14 @@ def install(*, config_path: Path, python: str | None = None, name: str = UNIT_NA
 
 
 def uninstall(*, name: str = UNIT_NAME, remove_unit: bool = True) -> Path:
+    if _is_windows():
+        launcher = launcher_path(name)
+        if remove_unit and launcher.exists():
+            launcher.unlink()
+        startup = startup_path(name)
+        if remove_unit and startup.exists():
+            startup.unlink()
+        return launcher
     target = unit_path(name)
     _systemctl("stop", f"{name}.service", check=False)
     _systemctl("disable", f"{name}.service", check=False)
@@ -128,6 +191,19 @@ def uninstall(*, name: str = UNIT_NAME, remove_unit: bool = True) -> Path:
 def control(action: str, *, name: str = UNIT_NAME) -> str:
     if action not in {"start", "stop", "restart", "status"}:
         raise ServiceError(f"unknown action: {action}")
+    if _is_windows():
+        launcher = launcher_path(name)
+        if action in {"start", "restart"}:
+            if not launcher.is_file():
+                raise ServiceError(
+                    f"no launcher at {launcher}: run `nanobot computer host setup` first"
+                )
+            _spawn_detached(launcher)
+            return f"{action}: ok"
+        raise ServiceError(
+            "Windows has no supervisor for the computer side: check the python process "
+            "(Task Manager) or the listen port, and end it there to stop"
+        )
     if action == "status":
         result = _systemctl("status", "--no-pager", "--lines", "20", f"{name}.service", check=False)
         return (result.stdout or result.stderr).strip()

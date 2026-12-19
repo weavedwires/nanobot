@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from nanobot.computer import service
+
+systemd_only = pytest.mark.skipif(sys.platform == "win32", reason="systemd user services are Linux-only")
 
 
 def test_render_unit_points_at_the_config_and_interpreter(tmp_path: Path) -> None:
@@ -21,12 +24,14 @@ def test_render_unit_points_at_the_config_and_interpreter(tmp_path: Path) -> Non
     assert "WantedBy=default.target" in unit
 
 
+@systemd_only
 def test_unit_path_lives_in_the_user_systemd_directory(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
 
     assert service.unit_path() == tmp_path / ".config" / "systemd" / "user" / "nanobot-computer.service"
 
 
+@systemd_only
 def test_install_writes_the_unit_and_enables_it(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     calls: list[tuple[str, ...]] = []
@@ -48,6 +53,7 @@ def test_install_writes_the_unit_and_enables_it(monkeypatch, tmp_path: Path) -> 
     assert ("systemctl", "--user", "restart", "nanobot-computer.service") in calls
 
 
+@systemd_only
 def test_control_reports_a_failed_start(monkeypatch) -> None:
     monkeypatch.setattr(service.shutil, "which", lambda name: "/usr/bin/systemctl")
     monkeypatch.setattr(
@@ -60,6 +66,7 @@ def test_control_reports_a_failed_start(monkeypatch) -> None:
         service.control("start")
 
 
+@systemd_only
 def test_control_status_tolerates_a_stopped_unit(monkeypatch) -> None:
     monkeypatch.setattr(service.shutil, "which", lambda name: "/usr/bin/systemctl")
     monkeypatch.setattr(
@@ -78,8 +85,47 @@ def test_control_rejects_unknown_actions(monkeypatch) -> None:
         service.control("explode")
 
 
+@systemd_only
 def test_control_fails_without_systemd(monkeypatch) -> None:
     monkeypatch.setattr(service.shutil, "which", lambda name: None)
 
     with pytest.raises(service.ServiceError, match="systemctl not found"):
         service.control("start")
+
+
+def test_render_windows_launcher_points_at_config_and_interpreter() -> None:
+    script = service.render_windows_launcher(
+        config_path=Path("C:/Users/x/.nanobot/computer.json"), python="C:/venv/python.exe",
+    )
+
+    assert script.startswith("@echo off\r\n")
+    assert (
+        '"C:/venv/python.exe" -m nanobot.computer.server --config '
+        '"C:/Users/x/.nanobot/computer.json"' in script
+    )
+
+
+def test_install_on_windows_writes_launcher_and_startup_copy(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(service.sys, "platform", "win32")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    spawned: list[Path] = []
+    monkeypatch.setattr(service, "_spawn_detached", lambda launcher: spawned.append(launcher))
+
+    target = service.install(
+        config_path=tmp_path / "computer.json", python=str(tmp_path / "python.exe"), start_now=True,
+    )
+
+    startup = (
+        tmp_path / "appdata" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+        / "nanobot-computer.cmd"
+    )
+    assert target == tmp_path / "home" / ".nanobot" / "nanobot-computer.cmd"
+    assert target.is_file()
+    assert startup.read_text(encoding="utf-8") == target.read_text(encoding="utf-8")
+    assert spawned == [target]
+
+    removed = service.uninstall()
+    assert removed == target
+    assert not target.exists()
+    assert not startup.exists()

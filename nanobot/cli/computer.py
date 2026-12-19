@@ -305,11 +305,11 @@ def serve(
 @host_app.command("setup")
 def setup(
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
-    name: str = typer.Option("nanobot-computer", "--name", help="systemd user unit name"),
+    name: str = typer.Option("nanobot-computer", "--name", help="service or launcher name"),
     no_start: bool = typer.Option(False, "--no-start", help="install without starting"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="print the unit instead of installing it"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="print the unit or launcher instead of installing it"),
 ) -> None:
-    """Install and start this machine's side as a systemd user service."""
+    """Install and start this machine's side (systemd user service, or a Windows logon launcher)."""
     from nanobot.computer.service import (
         ServiceError,
         force_command_hint,
@@ -321,6 +321,21 @@ def setup(
     try:
         loaded = load_config(config)
         if dry_run:
+            if sys.platform == "win32":
+                from nanobot.computer.service import (
+                    launcher_path,
+                    render_windows_launcher,
+                    startup_path,
+                )
+
+                typer.echo(f"# {launcher_path(name)}")
+                typer.echo(
+                    render_windows_launcher(
+                        config_path=config_path(config), python=sys.executable, name=name,
+                    )
+                )
+                typer.echo(f"# copied to {startup_path(name)}")
+                return
             typer.echo(f"# {unit_path(name)}")
             typer.echo(render_unit(config_path=config_path(config), python=sys.executable, name=name))
             return

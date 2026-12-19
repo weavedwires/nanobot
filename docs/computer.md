@@ -66,6 +66,18 @@ Computer side:
   - ssh listen — the same file gateway on the computer, reached through the `ssh -R` tunnel
     described below.
 
+## Running the computer side (`host setup`)
+
+- Linux: `nanobot computer host setup` writes and starts the systemd user unit
+  `nanobot-computer.service` (`~/.config/systemd/user/`); `--dry-run` prints it, `--no-start` skips
+  the start.
+- Windows: there is no systemd. `host setup` writes a launcher `~/.nanobot/nanobot-computer.cmd`
+  (uses `pythonw.exe` when present, so no console window), copies it into
+  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\` for logon autostart, and starts it
+  detached unless `--no-start`; `--dry-run` prints the launcher. `host uninstall` removes both
+  files. `host control start|restart` launches the launcher; stopping is manual (Task Manager or
+  the listening port) because Windows deployment has no supervisor.
+
 ## 1. HTTP
 
 Roles: the computer runs a nanobot HTTP daemon; the bot is an HTTP client.
