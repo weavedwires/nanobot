@@ -73,8 +73,26 @@ def test_add_ssh_connect_registers_the_dialing_side(tmp_path: Path, monkeypatch)
     assert connection["port"] == 2222
     identity_file = connection.get("identityFile") or connection.get("identity_file")
     assert Path(identity_file).is_file()
+    assert connection.get("daemon") is False
     assert "ssh-ed25519 " in result.output
+    assert "host init ssh key" in result.output
+
+
+def test_add_ssh_connect_daemon_sets_the_flag(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    config = _agent_config(tmp_path)
+
+    result = runner.invoke(
+        app,
+        ["client", "add", "ssh", "connect", "laptop", "danya@192.168.1.50",
+         "--daemon", "-c", str(config)],
+    )
+
+    assert result.exit_code == 0, result.output
+    connection = _machines(config)["laptop"]["connection"]
+    assert connection["daemon"] is True
     assert "host init ssh listener" in result.output
+    assert "host init ssh key" not in result.output
 
 
 def test_add_ssh_connect_gives_each_computer_its_own_key(tmp_path: Path, monkeypatch) -> None:

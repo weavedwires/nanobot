@@ -207,9 +207,41 @@ def init_https(
 
 @ssh_init_app.command("listener")
 def init_ssh_listener(
+    public_key: str = typer.Argument(None, help="public key of the bot to pin in authorized_keys"),
+    workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
+    ssh_port: int = typer.Option(22, "--ssh-port", help="port of this machine's sshd"),
+    config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
+    force: bool = typer.Option(False, "--force", help="overwrite the config"),
+) -> None:
+    """Daemon mode: this machine keeps an sshd; the bot's key runs the MCP server here."""
+    from nanobot.computer.keys import IdentityError, normalize_public_key
+    from nanobot.computer.service import server_command
+
+    if public_key:
+        try:
+            public_key = normalize_public_key(public_key)
+        except IdentityError as exc:
+            _fail(str(exc))
+    try:
+        target, cfg = init_config(
+            config, workspace=workspace, connection_type="ssh", force=force, ssh_mode="listen",
+        )
+    except ComputerConfigError as exc:
+        _fail(str(exc))
+    typer.echo(f"wrote {target}")
+    typer.echo(f"work: {cfg.workspace_path}")
+    typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer server --stdio`)")
+    resolved = Path(target).expanduser().resolve()
+    listened = _listen(server_command(resolved, sys.executable), public_key)
+    typer.echo("")
+    _print_listening(listened, "Allow the bot's key in ~/.ssh/authorized_keys (or pass it as the argument):")
+
+
+@ssh_init_app.command("key")
+def init_ssh_key(
     public_key: str = typer.Argument(None, help="public key of the bot to authorize"),
 ) -> None:
-    """This machine keeps an sshd; the bot dials in and runs every tool from its side."""
+    """Direct mode: authorize the bot's key for plain ssh; no nanobot process runs here."""
     from nanobot.computer.keys import IdentityError, install_login_key, normalize_public_key
 
     if not public_key:
@@ -434,6 +466,10 @@ def add_http(
 def add_ssh_connect(
     name: str = typer.Argument(..., help="machine name used by change_computer"),
     target: str = typer.Argument(..., help="user@host:port of the machine, or an ssh alias"),
+    daemon: bool = typer.Option(
+        False, "--daemon",
+        help="the computer runs the nanobot MCP server through its authorized_keys forced command",
+    ),
     timeout: float = typer.Option(10.0, "--timeout", help="seconds per call"),
     notify_interval: float = typer.Option(15.0, "--notify-interval", help="seconds between pings after a failure"),
     config: str = typer.Option(None, "--config", "-c", help="agent config path"),
@@ -442,13 +478,18 @@ def add_ssh_connect(
     peer = _target(target)
     connection = _connect_identity(name)
     _add(name, config, {"type": "ssh", "mode": "connect", "host": peer.host, "user": peer.user,
-                        "port": peer.port, "identity_file": str(connection.key)}, timeout, notify_interval)
+                        "port": peer.port, "identity_file": str(connection.key),
+                        "daemon": daemon}, timeout, notify_interval)
     typer.echo("Public key of the bot for this computer:")
     typer.echo(connection.public)
     typer.echo("")
-    typer.echo("On the computer (plain ssh login, no nanobot process needed):")
-    typer.echo("  append this key to ~/.ssh/authorized_keys, or run there:")
-    typer.echo(f"  nanobot computer host init ssh listener '{connection.public}'")
+    if daemon:
+        typer.echo("On the computer (daemon mode, the key runs only the MCP server):")
+        typer.echo(f"  nanobot computer host init ssh listener '{connection.public}'")
+    else:
+        typer.echo("On the computer (direct mode, plain ssh login, no nanobot process needed):")
+        typer.echo("  append this key to ~/.ssh/authorized_keys, or run there:")
+        typer.echo(f"  nanobot computer host init ssh key '{connection.public}'")
 
 
 @ssh_add_app.command("listen")
