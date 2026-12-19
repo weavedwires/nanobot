@@ -30,7 +30,7 @@ def _backend(tmp_path: Path, monkeypatch) -> SshBackend:
         "  esac\n"
         "done\n"
         "shift\n"
-        "exec sh -c \"$*\"\n",
+        "exec bash -c \"$*\"\n",
         encoding="utf-8",
     )
     script.chmod(0o755)

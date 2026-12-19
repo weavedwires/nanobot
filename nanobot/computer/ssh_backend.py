@@ -135,7 +135,9 @@ class SshBackend:
     async def _run(
         self, script: str, *, stdin: bytes = b"", timeout: float = 120.0
     ) -> tuple[int, bytes, bytes]:
-        argv = [*self.ssh_base(), f"sh -c {_q(script)}"]
+        # The script is the remote command string itself: sshd hands it to the login
+        # shell (bash on practically every server), not to a forced sh.
+        argv = [*self.ssh_base(), script]
         process = await asyncio.create_subprocess_exec(
             *argv,
             stdin=asyncio.subprocess.PIPE,

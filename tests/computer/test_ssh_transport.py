@@ -32,7 +32,7 @@ def fake_ssh(bin_dir: Path, body: str | None = None) -> Path:
             "  esac\n"
             "done\n"
             "shift\n"
-            "exec sh -c \"$*\"\n"
+            "exec bash -c \"$*\"\n"
         ),
         encoding="utf-8",
     )
@@ -91,6 +91,53 @@ def test_ssh_connect_check_fails_when_ssh_fails(tmp_path: Path, monkeypatch) -> 
 
     with pytest.raises(ComputerUnreachableError, match="denied"):
         asyncio.run(target.check())
+
+
+def test_ssh_daemon_mode_uses_the_mcp_server_over_ssh(tmp_path: Path, monkeypatch) -> None:
+    import json
+    import shlex
+    import sys
+
+    from nanobot.computer.config import init_config
+
+    bin_dir = tmp_path / "bin"
+    fake_ssh(bin_dir, '#!/bin/sh\nexec sh -c "$FAKE_SSH_COMMAND"\n')
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg_path, _ = init_config(tmp_path / "computer.json", workspace=str(work))
+    payload = json.loads(cfg_path.read_text(encoding="utf-8"))
+    payload["connection"]["type"] = "ssh"
+    payload["connection"]["ssh"] = {"mode": "listen", "listen_port": 22}
+    cfg_path.write_text(json.dumps(payload), encoding="utf-8")
+    forced = " ".join(
+        shlex.quote(part)
+        for part in (
+            sys.executable, "-m", "nanobot.computer.server", "--stdio", "--config", str(cfg_path),
+        )
+    )
+    target = RemoteComputer(
+        name="box",
+        timeout=20,
+        connection=ComputerConnectionConfig(
+            type="ssh", mode="connect", host="bot.invalid", user="bot", daemon=True,
+            env={
+                **os.environ,
+                "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+                "FAKE_SSH_COMMAND": forced,
+            },
+        ),
+    )
+
+    async def scenario() -> str:
+        try:
+            await target.check()
+            assert target._worker is not None  # noqa: SLF001 - MCP session over the forced command
+            return await target.call("exec", {"command": "pwd"})
+        finally:
+            await target.close()
+
+    assert str(work.resolve()) in asyncio.run(scenario())
 
 
 def test_ssh_connect_rejects_a_broken_configuration() -> None:
