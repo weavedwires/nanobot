@@ -199,7 +199,7 @@ class RemoteComputer:
         streams under an MCP stdio transport cannot migrate between tasks.
         """
         worker = self._worker
-        if worker is None:
+        if worker is None or not worker.alive:
             worker = _StdioSession(self._stdio_params)
             self._worker = worker
             worker.start()
@@ -382,6 +382,10 @@ class _StdioSession:
         self._ready = asyncio.Event()
         self._task = asyncio.create_task(self._run(), name="computer-stdio-session")
 
+    @property
+    def alive(self) -> bool:
+        return self._task is not None and not self._task.done()
+
     async def submit(self, action: Any) -> Any:
         assert self._ready is not None
         loop = asyncio.get_running_loop()
@@ -394,8 +398,10 @@ class _StdioSession:
         await self._requests.put(None)
         task, self._task = self._task, None
         if task is not None:
-            with contextlib.suppress(Exception):
+            try:
                 await asyncio.wait_for(task, timeout=10)
+            except (asyncio.CancelledError, Exception):
+                pass
 
     async def _run(self) -> None:
         from mcp import ClientSession
@@ -423,7 +429,9 @@ class _StdioSession:
                                 future.set_result(result)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - transport died; callers see it
+            except BaseException as exc:  # noqa: BLE001 - transport died; callers see it
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    raise
                 self._ready = asyncio.Event()
                 pending: list[Any] = []
                 while not self._requests.empty():
