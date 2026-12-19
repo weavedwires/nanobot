@@ -265,6 +265,7 @@ def serve_dialing_bot(config: ComputerConfig) -> None:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             assert process.stdin is not None and process.stdout is not None
             assert process.stderr is not None

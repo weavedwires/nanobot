@@ -309,7 +309,7 @@ def setup(
     no_start: bool = typer.Option(False, "--no-start", help="install without starting"),
     dry_run: bool = typer.Option(False, "--dry-run", help="print the unit or launcher instead of installing it"),
 ) -> None:
-    """Install and start this machine's side (systemd user service, or a Windows logon launcher)."""
+    """Install and start this machine's side (systemd user service, or the Windows tray supervisor)."""
     from nanobot.computer.service import (
         ServiceError,
         force_command_hint,
@@ -322,18 +322,12 @@ def setup(
         loaded = load_config(config)
         if dry_run:
             if sys.platform == "win32":
-                from nanobot.computer.service import (
-                    launcher_path,
-                    render_windows_launcher,
-                    windows_run_value,
-                )
+                from nanobot.computer.service import windows_run_value
 
-                vbs = launcher_path(name)
-                typer.echo(f"# {vbs}")
-                typer.echo(render_windows_launcher(
-                    config_path=config_path(config), python=sys.executable, name=name,
-                ).rstrip())
-                typer.echo(f"# HKCU Run\\{name} = {windows_run_value(vbs)}")
+                typer.echo(
+                    f"# HKCU Run\\{name} = "
+                    + windows_run_value(config_path=config_path(config), python=sys.executable, name=name)
+                )
                 return
             typer.echo(f"# {unit_path(name)}")
             typer.echo(render_unit(config_path=config_path(config), python=sys.executable, name=name))
@@ -353,7 +347,7 @@ def setup(
 def uninstall(
     name: str = typer.Option("nanobot-computer", "--name", help="systemd user unit name"),
 ) -> None:
-    """Stop and remove the systemd user service."""
+    """Stop the service and remove its autostart."""
     from nanobot.computer.service import ServiceError
     from nanobot.computer.service import uninstall as remove
 

@@ -93,38 +93,93 @@ def test_control_fails_without_systemd(monkeypatch) -> None:
         service.control("start")
 
 
-def test_render_windows_launcher_points_at_config_and_interpreter() -> None:
-    script = service.render_windows_launcher(
-        config_path=Path("C:/Users/x/.nanobot/computer.json"), python="C:/venv/python.exe",
+def test_windows_run_value_points_at_the_tray_and_config(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(service.sys, "platform", "win32")
+    python = tmp_path / "python.exe"
+    (tmp_path / "pythonw.exe").touch()
+
+    value = service.windows_run_value(
+        config_path=tmp_path / "computer.json", python=str(python), name="nanobot-computer",
     )
 
-    assert script.startswith("' nanobot computer side")
-    assert 'CreateObject("WScript.Shell")' in script
-    assert 'shell.Run """C:/venv/python.exe"" -m nanobot.computer.server --config ""C:/Users/x/.nanobot/computer.json""", 0, False' in script
+    assert str(tmp_path / "pythonw.exe") in value
+    assert "-m nanobot.computer.tray" in value
+    assert f"--config {tmp_path / 'computer.json'}" in value
+    assert "--name nanobot-computer" in value
 
 
-def test_install_on_windows_writes_a_hidden_launcher_and_run_entry(
+def test_install_on_windows_registers_the_tray_and_cleans_up_old_launchers(
     monkeypatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(service.sys, "platform", "win32")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
-    spawned: list[Path] = []
+    spawned: list[list[str]] = []
     registered: list[tuple[str, str]] = []
-    monkeypatch.setattr(service, "_spawn_detached", lambda launcher: spawned.append(launcher))
+    monkeypatch.setattr(service, "_spawn_detached", lambda command: spawned.append(command))
     monkeypatch.setattr(service, "_register_run", lambda name, value: registered.append((name, value)))
     monkeypatch.setattr(service, "_unregister_run", lambda name: None)
+    monkeypatch.setattr(service, "_close_tray", lambda name: False)
+    stale = [
+        service.legacy_vbs_path(),
+        service.legacy_cmd_path(),
+        service.startup_path(),
+    ]
+    for path in stale:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("old")
 
     target = service.install(
         config_path=tmp_path / "computer.json", python=str(tmp_path / "python.exe"), start_now=True,
     )
 
-    assert target == tmp_path / "home" / ".nanobot" / "nanobot-computer.vbs"
-    assert target.is_file()
-    assert "WScript.Shell" in target.read_text(encoding="utf-8")
-    assert registered == [("nanobot-computer", f'wscript.exe "{target}"')]
-    assert spawned == [target]
+    assert target == tmp_path / "computer.json"
+    assert registered == [(
+        "nanobot-computer",
+        service.windows_run_value(
+            config_path=tmp_path / "computer.json", python=str(tmp_path / "python.exe"), name="nanobot-computer",
+        ),
+    )]
+    assert "-m nanobot.computer.tray" in registered[0][1]
+    assert spawned == [service.windows_command(
+        config_path=tmp_path / "computer.json", python=str(tmp_path / "python.exe"), name="nanobot-computer",
+    )]
+    assert not any(path.exists() for path in stale)
 
     removed = service.uninstall()
-    assert removed == target
-    assert not target.exists()
+    assert removed == service.state_file()
+
+
+def test_control_on_windows_starts_stops_and_reports_status(monkeypatch) -> None:
+    monkeypatch.setattr(service.sys, "platform", "win32")
+    spawned: list[list[str]] = []
+    closed: list[str] = []
+    monkeypatch.setattr(service, "_spawn_detached", lambda command: spawned.append(command))
+    monkeypatch.setattr(service, "_close_tray", lambda name: closed.append(name) or True)
+    monkeypatch.setattr(service, "_windows_status", lambda name: "running (server pid 42)")
+
+    assert service.control("status") == "running (server pid 42)"
+    assert service.control("start") == "start: ok"
+    assert spawned and "nanobot.computer.tray" in spawned[0]
+    assert service.control("restart") == "restart: ok"
+    assert closed == ["nanobot-computer"]
+    assert len(spawned) == 2
+    assert service.control("stop") == "stop: ok"
+
+
+def test_windows_status_reports_a_live_tray(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    from nanobot.computer import tray
+
+    monkeypatch.setattr(tray, "pid_alive", lambda pid: pid == 4242)
+    tray._write_state("nanobot-computer", {
+        "name": "nanobot-computer",
+        "state": "running",
+        "server_pid": 77,
+        "tray_pid": 4242,
+        "restarts": 1,
+    })
+
+    assert service._windows_status("nanobot-computer") == "running (server pid 77), restarts 1"
+    monkeypatch.setattr(tray, "pid_alive", lambda pid: False)
+    assert service._windows_status("nanobot-computer") == "not running (tray is gone)"
