@@ -1,4 +1,4 @@
-"""Install and control the computer side as a per-user service (systemd on Linux, a logon launcher on Windows)."""
+"""Install and control the computer side as a per-user service (systemd on Linux, a tray app on Windows)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 UNIT_NAME = "nanobot-computer"
@@ -23,7 +24,7 @@ def unit_path(name: str = UNIT_NAME) -> Path:
     return Path.home() / ".config" / "systemd" / "user" / f"{name}.service"
 
 
-def launcher_path(name: str = UNIT_NAME) -> Path:
+def legacy_vbs_path(name: str = UNIT_NAME) -> Path:
     return Path.home() / ".nanobot" / f"{name}.vbs"
 
 
@@ -37,24 +38,23 @@ def startup_path(name: str = UNIT_NAME) -> Path:
     return root / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / f"{name}.cmd"
 
 
+def state_file(name: str = UNIT_NAME) -> Path:
+    return Path.home() / ".nanobot" / "run" / f"{name}.json"
+
+
 def _windowless(python: str) -> str:
     candidate = Path(python).with_name("pythonw.exe")
     return str(candidate) if _is_windows() and candidate.is_file() else python
 
 
-def render_windows_launcher(*, config_path: Path, python: str, name: str = UNIT_NAME) -> str:
-    """VBScript that runs the server with a hidden console (no window at logon)."""
-    command = f'"{_windowless(python)}" -m nanobot.computer.server --config "{config_path}"'
-    escaped = command.replace('"', '""')
-    return (
-        f"' nanobot computer side ({name}): file and shell tools over MCP\r\n"
-        'Set shell = CreateObject("WScript.Shell")\r\n'
-        f'shell.Run "{escaped}", 0, False\r\n'
-    )
+def windows_command(*, config_path: Path, python: str, name: str = UNIT_NAME) -> list[str]:
+    """The tray supervisor: it starts the server and keeps it running."""
+    return [_windowless(python), "-m", "nanobot.computer.tray", "--config", str(config_path), "--name", name]
 
 
-def windows_run_value(vbs: Path) -> str:
-    return f'wscript.exe "{vbs}"'
+def windows_run_value(*, config_path: Path, python: str, name: str = UNIT_NAME) -> str:
+    """HKCU Run command: starts the tray app at logon without a console window."""
+    return subprocess.list2cmdline(windows_command(config_path=config_path, python=python, name=name))
 
 
 def _register_run(name: str, value: str) -> None:
@@ -82,20 +82,53 @@ def _unregister_run(name: str) -> None:
         winreg.CloseKey(key)
 
 
-def _spawn_detached(launcher: Path) -> None:
+def _spawn_detached(command: list[str]) -> None:
     flags = (
         getattr(subprocess, "DETACHED_PROCESS", 0)
         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     )
     subprocess.Popen(
-        ["wscript.exe", str(launcher)],
+        command,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         creationflags=flags,
         close_fds=True,
     )
+
+
+def _close_tray(name: str, timeout: float = 10.0) -> bool:
+    """Ask the running tray app to quit; it stops the server on WM_CLOSE."""
+    import win32con
+    import win32gui
+
+    from nanobot.computer.tray import WINDOW_CLASS, window_title
+
+    hwnd = win32gui.FindWindow(WINDOW_CLASS, window_title(name))
+    if not hwnd:
+        return False
+    win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and win32gui.IsWindow(hwnd):
+        time.sleep(0.1)
+    return True
+
+
+def _windows_status(name: str) -> str:
+    from nanobot.computer.tray import pid_alive, read_state
+
+    state = read_state(name)
+    if not state:
+        return "not running (no tray state)"
+    if not pid_alive(int(state.get("tray_pid") or 0)):
+        return "not running (tray is gone)"
+    line = f"{state.get('state')}"
+    if state.get("server_pid"):
+        line += f" (server pid {state.get('server_pid')})"
+    if state.get("restarts"):
+        line += f", restarts {state.get('restarts')}"
+    return line
 
 
 def _systemd_quote(value: str) -> str:
@@ -185,19 +218,16 @@ def install(*, config_path: Path, python: str | None = None, name: str = UNIT_NA
             start_now: bool = True) -> Path:
     interpreter = python or sys.executable
     if _is_windows():
-        launcher = launcher_path(name)
-        launcher.parent.mkdir(parents=True, exist_ok=True)
-        launcher.write_text(
-            render_windows_launcher(config_path=config_path, python=interpreter, name=name),
-            encoding="utf-8",
+        _register_run(
+            name,
+            windows_run_value(config_path=config_path, python=interpreter, name=name),
         )
-        _register_run(name, windows_run_value(launcher))
-        for stale in (legacy_cmd_path(name), startup_path(name)):
+        for stale in (legacy_vbs_path(name), legacy_cmd_path(name), startup_path(name)):
             if stale.exists():
                 stale.unlink()
         if start_now:
-            _spawn_detached(launcher)
-        return launcher
+            _spawn_detached(windows_command(config_path=config_path, python=interpreter, name=name))
+        return config_path
     target = unit_path(name)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(render_unit(config_path=config_path, python=interpreter, name=name), encoding="utf-8")
@@ -210,14 +240,12 @@ def install(*, config_path: Path, python: str | None = None, name: str = UNIT_NA
 
 def uninstall(*, name: str = UNIT_NAME, remove_unit: bool = True) -> Path:
     if _is_windows():
-        launcher = launcher_path(name)
-        if remove_unit and launcher.exists():
-            launcher.unlink()
+        _close_tray(name)
         _unregister_run(name)
-        for stale in (legacy_cmd_path(name), startup_path(name)):
+        for stale in (legacy_vbs_path(name), legacy_cmd_path(name), startup_path(name)):
             if remove_unit and stale.exists():
                 stale.unlink()
-        return launcher
+        return state_file(name)
     target = unit_path(name)
     _systemctl("stop", f"{name}.service", check=False)
     _systemctl("disable", f"{name}.service", check=False)
@@ -231,18 +259,17 @@ def control(action: str, *, name: str = UNIT_NAME) -> str:
     if action not in {"start", "stop", "restart", "status"}:
         raise ServiceError(f"unknown action: {action}")
     if _is_windows():
-        launcher = launcher_path(name)
-        if action in {"start", "restart"}:
-            if not launcher.is_file():
-                raise ServiceError(
-                    f"no launcher at {launcher}: run `nanobot computer host setup` first"
-                )
-            _spawn_detached(launcher)
-            return f"{action}: ok"
-        raise ServiceError(
-            "Windows has no supervisor for the computer side: check the python process "
-            "(Task Manager) or the listen port, and end it there to stop"
-        )
+        if action == "status":
+            return _windows_status(name)
+        if action in {"stop", "restart"}:
+            closed = _close_tray(name)
+            if action == "stop":
+                return "stop: ok" if closed else "stop: already stopped"
+        from nanobot.computer.config import config_path
+
+        command = windows_command(config_path=config_path(), python=sys.executable, name=name)
+        _spawn_detached(command)
+        return f"{action}: ok"
     if action == "status":
         result = _systemctl("status", "--no-pager", "--lines", "20", f"{name}.service", check=False)
         return (result.stdout or result.stderr).strip()

@@ -71,16 +71,19 @@ Computer side:
 - Linux: `nanobot computer host setup` writes and starts the systemd user unit
   `nanobot-computer.service` (`~/.config/systemd/user/`); `--dry-run` prints it, `--no-start` skips
   the start.
-- Windows: there is no systemd. `host setup` writes a hidden launcher
-  `~/.nanobot/nanobot-computer.vbs` (`WScript.Shell.Run …, 0, False`, preferring `pythonw.exe`
-  when present) and registers it in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` as
-  `wscript.exe "<vbs>"` — logon autostart without a console window and without admin rights.
-  It also starts the launcher detached unless `--no-start`, and removes the older `.cmd`/Startup
-  entries if present; `--dry-run` prints the VBS and the Run value. `host uninstall` removes the
-  VBS and the Run value. `host control start|restart` launches the VBS; stopping is manual (Task
-  Manager or the listening port) because this deployment has no supervisor. A real Windows
-  service is not used: it needs admin rights and runs as LocalSystem/another account, not as the
-  logged-in user whose workspace, keys and ssh config the computer side works with.
+- Windows: there is no systemd. `host setup` registers the tray supervisor in
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` as
+  `"<pythonw>" -m nanobot.computer.tray --config "<config>" --name nanobot-computer` — logon
+  autostart without a console window and without admin rights — and starts it detached unless
+  `--no-start`. The tray app owns the server: it starts `python -m nanobot.computer.server`,
+  appends its output to `~/.nanobot/logs/nanobot-computer.log`, restarts it 5 s after exit,
+  writes its state to `~/.nanobot/run/nanobot-computer.json` and shows a notification-area icon
+  (status, Restart, Open log, Quit). `host control status` reads that state file, `start` and
+  `restart` launch the tray, `stop` sends it `WM_CLOSE` so it stops the server too. Older
+  `.vbs`/`.cmd`/Startup entries are removed on setup; `host uninstall` removes the tray autostart.
+  A real Windows service is not used: it needs admin rights and runs as LocalSystem/another
+  account, not as the logged-in user whose workspace, keys and ssh config the computer side works
+  with.
 
 ## 1. HTTP
 

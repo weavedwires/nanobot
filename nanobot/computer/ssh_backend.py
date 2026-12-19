@@ -11,10 +11,11 @@ import asyncio
 import contextlib
 import fnmatch
 import json
-import os
 import re
 import shlex
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 from functools import lru_cache
@@ -145,11 +146,13 @@ class SshBackend:
         # The script is the remote command string itself: sshd hands it to the login
         # shell (bash on practically every server), not to a forced sh.
         argv = [*self.ssh_base(), script]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
         process = await asyncio.create_subprocess_exec(
             *argv,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            creationflags=creationflags,
         )
         try:
             out, err = await asyncio.wait_for(process.communicate(stdin), timeout)
