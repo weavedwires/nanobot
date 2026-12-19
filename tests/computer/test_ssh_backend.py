@@ -120,6 +120,17 @@ def test_edit_and_patch_run_on_the_remote_without_downloading(tmp_path: Path, mo
     assert target.read_text(encoding="utf-8") == "value = 3\n"
 
 
+def test_edit_handles_a_large_new_text_over_stdin(tmp_path: Path, monkeypatch) -> None:
+    backend = _backend(tmp_path, monkeypatch)
+    target = tmp_path / "big.txt"
+    target.write_text("BODY\n", encoding="utf-8")
+    big = "x" * 200_000
+
+    _call(backend, "edit_file", path=str(target), old_text="BODY", new_text=big)
+
+    assert target.read_text(encoding="utf-8") == big + "\n"
+
+
 def test_edit_falls_back_when_python3_is_missing(tmp_path: Path, monkeypatch) -> None:
     backend = _backend(tmp_path, monkeypatch)
     python = tmp_path / "bin" / "python3"
