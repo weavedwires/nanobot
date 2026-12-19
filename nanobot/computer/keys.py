@@ -60,6 +60,23 @@ def normalize_public_key(text: str) -> str:
     raise IdentityError(f"not an ssh public key: {text.strip()[:60]!r}")
 
 
+def install_login_key(public_key: str) -> tuple[Path, bool]:
+    """Authorize the key for a plain ssh login: the bot runs every tool itself."""
+    key = normalize_public_key(public_key)
+    blob = key.split()[1]
+    path = authorized_keys_file()
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    if blob in existing:
+        return path, False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.chmod(0o700)
+    if existing and not existing.endswith("\n"):
+        existing += "\n"
+    path.write_text(existing + key + "\n", encoding="utf-8")
+    path.chmod(0o600)
+    return path, True
+
+
 def authorized_keys_file() -> Path:
     return Path.home() / ".ssh" / "authorized_keys"
 

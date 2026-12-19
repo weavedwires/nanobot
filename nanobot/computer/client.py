@@ -217,7 +217,12 @@ class RemoteComputer:
             raise ComputerUnreachableError(problem)
         if self.connection.type == "ssh":
             try:
-                await self._stdio_call(_list_tools, self.timeout)
+                if self.connection.mode != "listen":
+                    from nanobot.computer.ssh_backend import SshBackend
+
+                    await SshBackend(self.name, self.connection).check()
+                else:
+                    await self._stdio_call(_list_tools, self.timeout)
                 return
             except Exception as exc:  # noqa: BLE001 - any failure means "not reachable"
                 raise ComputerUnreachableError(f"{self.name}: {_root_cause(exc)}") from exc
@@ -236,6 +241,10 @@ class RemoteComputer:
             raise ComputerUnreachableError(problem)
         try:
             if self.connection.type == "ssh":
+                if self.connection.mode != "listen":
+                    from nanobot.computer.ssh_backend import SshBackend
+
+                    return await SshBackend(self.name, self.connection).call(tool, dict(arguments))
                 result = await self._stdio_call(
                     partial(_call_tool, tool=tool, arguments=dict(arguments)),
                     max(self.timeout, 60.0),
