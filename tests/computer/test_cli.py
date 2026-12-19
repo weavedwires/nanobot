@@ -152,9 +152,13 @@ def test_init_ssh_listener_pins_a_given_key(tmp_path: Path, monkeypatch) -> None
     lines = (home / ".ssh" / "authorized_keys").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
     assert lines[0].startswith('command="')
-    assert "-m nanobot.computer.server --stdio --config" in lines[0]
+    gate = target.parent / "ssh-gate.sh"
+    assert str(gate) in lines[0]
     assert key in lines[0]
     assert "no-pty" in lines[0]
+    script = gate.read_text(encoding="utf-8")
+    assert "-m nanobot.computer.server --stdio --config" in script
+    assert "sftp-server" in script
 
 
 def test_init_ssh_listener_rejects_a_broken_key(tmp_path: Path) -> None:

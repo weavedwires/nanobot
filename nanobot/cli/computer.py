@@ -215,7 +215,6 @@ def init_ssh_listener(
 ) -> None:
     """Daemon mode: this machine keeps an sshd; the bot's key runs the MCP server here."""
     from nanobot.computer.keys import IdentityError, normalize_public_key
-    from nanobot.computer.service import server_command
 
     if public_key:
         try:
@@ -232,7 +231,11 @@ def init_ssh_listener(
     typer.echo(f"work: {cfg.workspace_path}")
     typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer server --stdio`)")
     resolved = Path(target).expanduser().resolve()
-    listened = _listen(server_command(resolved, sys.executable), public_key)
+    from nanobot.computer.gate import write_gate
+
+    gate = write_gate(resolved, sys.executable)
+    typer.echo(f"gate: {gate} (runs the MCP server; sftp/scp pass through to the file subsystem)")
+    listened = _listen(str(gate), public_key)
     typer.echo("")
     _print_listening(listened, "Allow the bot's key in ~/.ssh/authorized_keys (or pass it as the argument):")
 

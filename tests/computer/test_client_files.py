@@ -104,6 +104,26 @@ def test_ssh_connect_put_and_get_go_through_scp(tmp_path: Path, monkeypatch) -> 
     assert back.read_bytes() == b"payload"
 
 
+def test_ssh_daemon_put_uses_scp_through_the_gate(tmp_path: Path, monkeypatch) -> None:
+    _fake_scp(tmp_path / "bin")
+    root = tmp_path / "remote"
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_SCP_ROOT", str(root))
+    target = RemoteComputer(
+        name="box",
+        timeout=10,
+        connection=ComputerConnectionConfig(
+            type="ssh", mode="connect", host="box", user="u", daemon=True,
+        ),
+    )
+    source = tmp_path / "gate.bin"
+    source.write_bytes(b"through-the-gate")
+
+    asyncio.run(target.put_file(source, "drop/gate.bin"))
+
+    assert (root / "drop" / "gate.bin").read_bytes() == b"through-the-gate"
+
+
 def test_scp_command_carries_the_connection_settings() -> None:
     target = RemoteComputer(
         name="box",
