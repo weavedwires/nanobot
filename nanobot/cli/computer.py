@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import getpass
 import json
 import socket
 import sys
@@ -54,18 +53,6 @@ def _bot_urls(config: ComputerConfig) -> list[str]:
 
 def _client_add_command(config: ComputerConfig, name: str, url: str) -> str:
     return f"nanobot computer client add http {name} {url} {config.token}"
-
-
-def _client_ssh_commands(ssh_port: int, name: str) -> list[str]:
-    port = "" if ssh_port == 22 else f":{ssh_port}"
-    hosts = [address.address for address in local_addresses() if not address.is_ipv6]
-    if not hosts:
-        hosts = ["127.0.0.1"]
-    user = getpass.getuser()
-    return [
-        f"nanobot computer client add ssh connect {name} {user}@{host}{port}"
-        for host in hosts
-    ]
 
 
 def _write(kind: ConnectionType, path: Path | None, listen: str, port: int,
@@ -244,11 +231,6 @@ def init_ssh_listener(
     typer.echo(f"wrote {target}")
     typer.echo(f"work: {cfg.workspace_path}")
     typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer serve --stdio`)")
-    typer.echo("")
-    typer.echo("On the bot:")
-    name = socket.gethostname().split(".")[0] or "computer"
-    for command in _client_ssh_commands(ssh_port, name):
-        typer.echo(command)
     resolved = Path(target).expanduser().resolve()
     listened = _listen(server_command(resolved, sys.executable), public_key)
     typer.echo("")
