@@ -8,14 +8,17 @@ apply_patch), so the remote side needs only sshd and standard POSIX utilities.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import fnmatch
+import json
 import os
 import re
 import shlex
 import shutil
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +67,11 @@ def _q(value: str) -> str:
 
 def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+@lru_cache(maxsize=1)
+def _remote_edit_source() -> str:
+    return Path(__file__).with_name("remote_edit.py").read_text(encoding="utf-8")
 
 
 def _glob_variants(pattern: str) -> list[str]:
@@ -240,7 +248,26 @@ class SshBackend:
             return f"Error writing file: {error or f'ssh exited with {code}'}"
         return f"Successfully wrote {len(str(content))} characters to {path}"
 
+    async def _remote_edit(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
+        """Run an edit task as a generated python3 script on the remote; False if no python3."""
+        task = json.dumps({"tool": tool, "arguments": arguments})
+        payload = base64.b64encode(task.encode("utf-8")).decode("ascii")
+        code, out, err = await self._run(
+            f"python3 - {shlex.quote(payload)}",
+            stdin=_remote_edit_source().encode("utf-8"),
+            timeout=120.0,
+        )
+        if code == 127:
+            return False, ""
+        text = _decode(out).strip()
+        if not text:
+            text = _decode(err).strip() or f"Error: remote edit script failed (exit {code})"
+        return True, text
+
     async def _tool_edit_file(self, arguments: dict[str, Any]) -> str:
+        handled, text = await self._remote_edit("edit_file", dict(arguments))
+        if handled:
+            return text
         from nanobot.agent.tools.filesystem import EditFileTool
 
         path = arguments.get("path")
@@ -267,6 +294,9 @@ class SshBackend:
             return text.replace(str(local), str(path))
 
     async def _tool_apply_patch(self, arguments: dict[str, Any]) -> str:
+        handled, text = await self._remote_edit("apply_patch", dict(arguments))
+        if handled:
+            return text
         from nanobot.agent.tools.apply_patch import ApplyPatchTool
 
         edits = arguments.get("edits")

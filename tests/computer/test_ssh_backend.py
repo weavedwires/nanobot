@@ -96,6 +96,44 @@ def test_edit_file_replaces_text(tmp_path: Path, monkeypatch) -> None:
     assert "Error" not in result
 
 
+def test_edit_and_patch_run_on_the_remote_without_downloading(tmp_path: Path, monkeypatch) -> None:
+    backend = _backend(tmp_path, monkeypatch)
+
+    def no_download(*_args, **_kwargs):
+        raise AssertionError("edits must not download the file")
+
+    monkeypatch.setattr(backend, "_download", no_download)
+    target = tmp_path / "code.py"
+    target.write_text("value = 1\n", encoding="utf-8")
+
+    edited = _call(backend, "edit_file", path=str(target), old_text="= 1", new_text="= 2")
+
+    assert "Patch applied" in edited
+    assert target.read_text(encoding="utf-8") == "value = 2\n"
+
+    patched = _call(
+        backend, "apply_patch",
+        edits=[{"path": str(target), "action": "replace", "old_text": "= 2", "new_text": "= 3"}],
+    )
+
+    assert "Patch applied" in patched
+    assert target.read_text(encoding="utf-8") == "value = 3\n"
+
+
+def test_edit_falls_back_when_python3_is_missing(tmp_path: Path, monkeypatch) -> None:
+    backend = _backend(tmp_path, monkeypatch)
+    python = tmp_path / "bin" / "python3"
+    python.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
+    python.chmod(0o755)
+    target = tmp_path / "code.py"
+    target.write_text("value = 1\n", encoding="utf-8")
+
+    result = _call(backend, "edit_file", path=str(target), old_text="= 1", new_text="= 2")
+
+    assert "Error" not in result
+    assert target.read_text(encoding="utf-8") == "value = 2\n"
+
+
 def test_edit_file_failure_leaves_the_file(tmp_path: Path, monkeypatch) -> None:
     backend = _backend(tmp_path, monkeypatch)
     target = tmp_path / "code.py"
