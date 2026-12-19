@@ -98,34 +98,33 @@ def test_render_windows_launcher_points_at_config_and_interpreter() -> None:
         config_path=Path("C:/Users/x/.nanobot/computer.json"), python="C:/venv/python.exe",
     )
 
-    assert script.startswith("@echo off\r\n")
-    assert (
-        '"C:/venv/python.exe" -m nanobot.computer.server --config '
-        '"C:/Users/x/.nanobot/computer.json"' in script
-    )
+    assert script.startswith("' nanobot computer side")
+    assert 'CreateObject("WScript.Shell")' in script
+    assert 'shell.Run """C:/venv/python.exe"" -m nanobot.computer.server --config ""C:/Users/x/.nanobot/computer.json""", 0, False' in script
 
 
-def test_install_on_windows_writes_launcher_and_startup_copy(monkeypatch, tmp_path: Path) -> None:
+def test_install_on_windows_writes_a_hidden_launcher_and_run_entry(
+    monkeypatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr(service.sys, "platform", "win32")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     spawned: list[Path] = []
+    registered: list[tuple[str, str]] = []
     monkeypatch.setattr(service, "_spawn_detached", lambda launcher: spawned.append(launcher))
+    monkeypatch.setattr(service, "_register_run", lambda name, value: registered.append((name, value)))
+    monkeypatch.setattr(service, "_unregister_run", lambda name: None)
 
     target = service.install(
         config_path=tmp_path / "computer.json", python=str(tmp_path / "python.exe"), start_now=True,
     )
 
-    startup = (
-        tmp_path / "appdata" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
-        / "nanobot-computer.cmd"
-    )
-    assert target == tmp_path / "home" / ".nanobot" / "nanobot-computer.cmd"
+    assert target == tmp_path / "home" / ".nanobot" / "nanobot-computer.vbs"
     assert target.is_file()
-    assert startup.read_text(encoding="utf-8") == target.read_text(encoding="utf-8")
+    assert "WScript.Shell" in target.read_text(encoding="utf-8")
+    assert registered == [("nanobot-computer", f'wscript.exe "{target}"')]
     assert spawned == [target]
 
     removed = service.uninstall()
     assert removed == target
     assert not target.exists()
-    assert not startup.exists()

@@ -24,6 +24,10 @@ def unit_path(name: str = UNIT_NAME) -> Path:
 
 
 def launcher_path(name: str = UNIT_NAME) -> Path:
+    return Path.home() / ".nanobot" / f"{name}.vbs"
+
+
+def legacy_cmd_path(name: str = UNIT_NAME) -> Path:
     return Path.home() / ".nanobot" / f"{name}.cmd"
 
 
@@ -39,20 +43,53 @@ def _windowless(python: str) -> str:
 
 
 def render_windows_launcher(*, config_path: Path, python: str, name: str = UNIT_NAME) -> str:
-    return "\r\n".join(
-        [
-            "@echo off",
-            f"rem nanobot computer side ({name}): file and shell tools over MCP",
-            f'"{_windowless(python)}" -m nanobot.computer.server --config "{config_path}"',
-            "",
-        ]
+    """VBScript that runs the server with a hidden console (no window at logon)."""
+    command = f'"{_windowless(python)}" -m nanobot.computer.server --config "{config_path}"'
+    escaped = command.replace('"', '""')
+    return (
+        f"' nanobot computer side ({name}): file and shell tools over MCP\r\n"
+        'Set shell = CreateObject("WScript.Shell")\r\n'
+        f'shell.Run "{escaped}", 0, False\r\n'
     )
 
 
+def windows_run_value(vbs: Path) -> str:
+    return f'wscript.exe "{vbs}"'
+
+
+def _register_run(name: str, value: str) -> None:
+    import winreg
+
+    key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run")
+    try:
+        winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+    finally:
+        winreg.CloseKey(key)
+
+
+def _unregister_run(name: str) -> None:
+    import winreg
+
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
+    except OSError:
+        return
+    try:
+        winreg.DeleteValue(key, name)
+    except OSError:
+        pass
+    finally:
+        winreg.CloseKey(key)
+
+
 def _spawn_detached(launcher: Path) -> None:
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    flags = (
+        getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    )
     subprocess.Popen(
-        ["cmd", "/c", str(launcher)],
+        ["wscript.exe", str(launcher)],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -154,9 +191,10 @@ def install(*, config_path: Path, python: str | None = None, name: str = UNIT_NA
             render_windows_launcher(config_path=config_path, python=interpreter, name=name),
             encoding="utf-8",
         )
-        startup = startup_path(name)
-        startup.parent.mkdir(parents=True, exist_ok=True)
-        startup.write_bytes(launcher.read_bytes())
+        _register_run(name, windows_run_value(launcher))
+        for stale in (legacy_cmd_path(name), startup_path(name)):
+            if stale.exists():
+                stale.unlink()
         if start_now:
             _spawn_detached(launcher)
         return launcher
@@ -175,9 +213,10 @@ def uninstall(*, name: str = UNIT_NAME, remove_unit: bool = True) -> Path:
         launcher = launcher_path(name)
         if remove_unit and launcher.exists():
             launcher.unlink()
-        startup = startup_path(name)
-        if remove_unit and startup.exists():
-            startup.unlink()
+        _unregister_run(name)
+        for stale in (legacy_cmd_path(name), startup_path(name)):
+            if remove_unit and stale.exists():
+                stale.unlink()
         return launcher
     target = unit_path(name)
     _systemctl("stop", f"{name}.service", check=False)
