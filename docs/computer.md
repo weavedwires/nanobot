@@ -71,12 +71,16 @@ Computer side:
 - Linux: `nanobot computer host setup` writes and starts the systemd user unit
   `nanobot-computer.service` (`~/.config/systemd/user/`); `--dry-run` prints it, `--no-start` skips
   the start.
-- Windows: there is no systemd. `host setup` writes a launcher `~/.nanobot/nanobot-computer.cmd`
-  (uses `pythonw.exe` when present, so no console window), copies it into
-  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\` for logon autostart, and starts it
-  detached unless `--no-start`; `--dry-run` prints the launcher. `host uninstall` removes both
-  files. `host control start|restart` launches the launcher; stopping is manual (Task Manager or
-  the listening port) because Windows deployment has no supervisor.
+- Windows: there is no systemd. `host setup` writes a hidden launcher
+  `~/.nanobot/nanobot-computer.vbs` (`WScript.Shell.Run …, 0, False`, preferring `pythonw.exe`
+  when present) and registers it in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` as
+  `wscript.exe "<vbs>"` — logon autostart without a console window and without admin rights.
+  It also starts the launcher detached unless `--no-start`, and removes the older `.cmd`/Startup
+  entries if present; `--dry-run` prints the VBS and the Run value. `host uninstall` removes the
+  VBS and the Run value. `host control start|restart` launches the VBS; stopping is manual (Task
+  Manager or the listening port) because this deployment has no supervisor. A real Windows
+  service is not used: it needs admin rights and runs as LocalSystem/another account, not as the
+  logged-in user whose workspace, keys and ssh config the computer side works with.
 
 ## 1. HTTP
 

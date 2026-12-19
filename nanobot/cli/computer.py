@@ -325,16 +325,15 @@ def setup(
                 from nanobot.computer.service import (
                     launcher_path,
                     render_windows_launcher,
-                    startup_path,
+                    windows_run_value,
                 )
 
-                typer.echo(f"# {launcher_path(name)}")
-                typer.echo(
-                    render_windows_launcher(
-                        config_path=config_path(config), python=sys.executable, name=name,
-                    )
-                )
-                typer.echo(f"# copied to {startup_path(name)}")
+                vbs = launcher_path(name)
+                typer.echo(f"# {vbs}")
+                typer.echo(render_windows_launcher(
+                    config_path=config_path(config), python=sys.executable, name=name,
+                ).rstrip())
+                typer.echo(f"# HKCU Run\\{name} = {windows_run_value(vbs)}")
                 return
             typer.echo(f"# {unit_path(name)}")
             typer.echo(render_unit(config_path=config_path(config), python=sys.executable, name=name))
