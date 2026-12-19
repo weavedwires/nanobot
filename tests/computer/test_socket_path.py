@@ -46,3 +46,14 @@ def test_each_computer_gets_its_own_socket(monkeypatch, tmp_path: Path) -> None:
     assert first == tmp_path / "nanobot-computer" / "laptop.sock"
     assert first != second
     assert socket_path.socket_path() == socket_path.default_socket_path()
+
+
+def test_identities_accept_any_script_but_no_path_syntax(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    name = "Isp\u0430R\u0435n\u0438\u0435-M\u043el\u043ek\u0430"
+
+    assert socket_path.check_identity(name) == name
+    assert socket_path.socket_path(name).name == f"{name}.sock"
+    for bad in ("", "-x", "a b", "../escape", "a/b", ".hidden"):
+        with pytest.raises(ValueError):
+            socket_path.check_identity(bad)
