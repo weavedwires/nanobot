@@ -1,4 +1,4 @@
-"""Remote script for ssh direct mode: run as `python3 - <base64 json>` with this file on stdin.
+"""Remote script for ssh direct mode: `python3 -c <this file>` with the JSON task on stdin.
 
 EditFileTool and ApplyPatchTool semantics, self-contained and stdlib-only, so an
 edit happens on the server instead of downloading the file and uploading it back.
@@ -6,7 +6,6 @@ edit happens on the server instead of downloading the file and uploading it back
 
 from __future__ import annotations
 
-import base64
 import difflib
 import json
 import sys
@@ -428,10 +427,11 @@ def apply_patch(args: dict) -> str:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        print("Error: missing task payload")
+    try:
+        task = json.loads(sys.stdin.read())
+    except Exception as exc:
+        print(f"Error: bad task payload: {exc}")
         return 2
-    task = json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
     tool = task.get("tool")
     arguments = task.get("arguments") or {}
     try:

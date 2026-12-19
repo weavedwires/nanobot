@@ -8,7 +8,6 @@ apply_patch), so the remote side needs only sshd and standard POSIX utilities.
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import fnmatch
 import json
@@ -250,11 +249,11 @@ class SshBackend:
 
     async def _remote_edit(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
         """Run an edit task as a generated python3 script on the remote; False if no python3."""
-        task = json.dumps({"tool": tool, "arguments": arguments})
-        payload = base64.b64encode(task.encode("utf-8")).decode("ascii")
+        task = json.dumps({"tool": tool, "arguments": arguments}, ensure_ascii=False)
+        command = f"python3 -c {shlex.quote(_remote_edit_source())}"
         code, out, err = await self._run(
-            f"python3 - {shlex.quote(payload)}",
-            stdin=_remote_edit_source().encode("utf-8"),
+            command,
+            stdin=task.encode("utf-8"),
             timeout=120.0,
         )
         if code == 127:
