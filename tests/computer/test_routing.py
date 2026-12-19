@@ -191,6 +191,8 @@ def test_routing_shares_the_change_computer_registry() -> None:
     routed = registry.get("exec")
     assert isinstance(routed, ComputerRoutedTool)
     assert routed._registry is changer.registry  # noqa: SLF001
+    assert registry.get("put") is not None
+    assert registry.get("get") is not None
 
 
 def test_routing_wraps_every_routed_tool_once() -> None:

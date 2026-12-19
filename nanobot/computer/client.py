@@ -4,18 +4,32 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import shutil
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Any, cast
+from urllib.parse import quote
 
 from mcp import ClientSession, types
 
 from nanobot.config.schema import ComputerConnectionConfig, ComputerTargetConfig
 
+FILE_CHUNK = 1024 * 1024
+
 
 class ComputerUnreachableError(RuntimeError):
     """Raised when a remote computer does not answer in time."""
+
+
+def _quote_file_path(path: str) -> str:
+    """Encode a file path for the gateway URL without letting dot segments collapse."""
+    return "/".join(
+        "%2E" * len(segment) if segment and set(segment) == {"."} else quote(segment, safe="")
+        for segment in path.split("/")
+    )
 
 
 def _root_cause(exc: BaseException) -> str:
@@ -138,6 +152,32 @@ class RemoteComputer:
         target = f"{conn.user}@{conn.host}" if conn.user else conn.host
         return [*parts, target]
 
+    def _ssh_target(self) -> str:
+        conn = self.connection
+        return f"{conn.user}@{conn.host}" if conn.user else conn.host
+
+    def _scp_command(self, *, legacy: bool = False) -> list[str]:
+        """``scp`` options over the same ssh login and key as the MCP channel."""
+        conn = self.connection
+        binary = shutil.which("scp") or "scp"
+        parts = [
+            binary,
+            "-q",
+            "-o", "BatchMode=yes",
+            "-o", "ServerAliveInterval=15",
+            "-o", "ServerAliveCountMax=3",
+            "-o", "StrictHostKeyChecking=accept-new",
+        ]
+        if legacy:
+            parts.append("-O")
+        if conn.identity_file:
+            parts += ["-i", conn.identity_file]
+        for option in conn.options:
+            parts += ["-o", option]
+        if conn.port:
+            parts += ["-P", str(conn.port)]
+        return parts
+
     def attach_command(self) -> list[str]:
         """``attach``: this computer's bridge socket appears as the MCP client's stdio."""
         return ["nanobot", "computer", "host", "attach", "--identity", self.name]
@@ -215,6 +255,117 @@ class RemoteComputer:
                         return _flatten(result)
         except Exception as exc:  # noqa: BLE001 - reported to the caller as a tool result
             raise ComputerUnreachableError(f"{self.name}: {_root_cause(exc)}") from exc
+
+    async def put_file(self, source: Path, destination: str) -> int:
+        """Upload a local file to the computer's file gateway; returns bytes sent."""
+        problem = self.validate()
+        if problem:
+            raise ComputerUnreachableError(problem)
+        sftp = self.connection.type == "ssh" and self.connection.mode != "listen"
+        try:
+            if sftp:
+                await self._scp([str(source), f"{self._ssh_target()}:{destination}"])
+                return source.stat().st_size
+            return await self._put_stream(source, destination)
+        except ComputerUnreachableError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - reported to the caller
+            raise ComputerUnreachableError(f"{self.name}: {_root_cause(exc)}") from exc
+
+    async def get_file(self, source: str, destination: Path) -> int:
+        """Download a file from the computer's file gateway; returns bytes written."""
+        problem = self.validate()
+        if problem:
+            raise ComputerUnreachableError(problem)
+        sftp = self.connection.type == "ssh" and self.connection.mode != "listen"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if sftp:
+                await self._scp([f"{self._ssh_target()}:{source}", str(destination)])
+                return destination.stat().st_size
+            return await self._get_stream(source, destination)
+        except ComputerUnreachableError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - reported to the caller
+            raise ComputerUnreachableError(f"{self.name}: {_root_cause(exc)}") from exc
+
+    async def _scp(self, operands: list[str]) -> None:
+        async def attempt(legacy: bool) -> tuple[int, str]:
+            process = await asyncio.create_subprocess_exec(
+                *self._scp_command(legacy=legacy),
+                *operands,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await process.communicate()
+            return int(process.returncode or 0), stderr.decode("utf-8", "replace")
+
+        code, error = await attempt(False)
+        if code != 0 and ("sftp" in error.lower() or "subsystem" in error.lower()):
+            code, error = await attempt(True)
+        if code != 0:
+            raise ComputerUnreachableError(f"{self.name}: scp failed ({error.strip()[:300]})")
+
+    async def _files_gateway(self) -> tuple[str, dict[str, str]]:
+        """(files URL prefix, auth headers) where this computer's files answer the bot."""
+        if self.connection.type in {"http", "https"}:
+            return f"{self.base_url}/files", self.headers
+        result = await self._stdio_call(
+            partial(_call_tool, tool="files_info", arguments={}),
+            max(self.timeout, 10.0),
+        )
+        text = _flatten(result)
+        try:
+            payload = json.loads(text)
+            port = int(payload.get("port") or 0)
+            token = str(payload.get("token") or "")
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ComputerUnreachableError(f"{self.name}: bad files_info answer: {text[:100]}") from exc
+        if port <= 0 or not token:
+            raise ComputerUnreachableError(f"{self.name}: file gateway tunnel is not ready")
+        return f"http://127.0.0.1:{port}/files", {"Authorization": f"Bearer {token}"}
+
+    async def _put_stream(self, source: Path, destination: str) -> int:
+        import httpx
+
+        base, headers = await self._files_gateway()
+        url = f"{base}/{_quote_file_path(destination)}"
+        size = 0
+
+        async def chunks() -> AsyncIterator[bytes]:
+            nonlocal size
+            with source.open("rb") as handle:
+                while chunk := handle.read(FILE_CHUNK):
+                    size += len(chunk)
+                    yield chunk
+
+        async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(None)) as client:
+            response = await client.post(url, content=chunks())
+            await _check_gateway(response)
+        return size
+
+    async def _get_stream(self, source: str, destination: Path) -> int:
+        import httpx
+
+        base, headers = await self._files_gateway()
+        url = f"{base}/{_quote_file_path(source)}"
+        size = 0
+        async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(None)) as client:
+            async with client.stream("GET", url) as response:
+                await _check_gateway(response)
+                with destination.open("wb") as handle:
+                    async for chunk in response.aiter_bytes(FILE_CHUNK):
+                        handle.write(chunk)
+                        size += len(chunk)
+        return size
+
+
+async def _check_gateway(response: Any) -> None:
+    if response.status_code != 200:
+        await response.aread()
+        raise ComputerUnreachableError(
+            f"file gateway answered {response.status_code}: {response.text[:200]}"
+        )
 
 
 class _StdioSession:

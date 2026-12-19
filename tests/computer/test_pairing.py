@@ -61,3 +61,15 @@ def test_listen_side_without_a_key_only_returns_the_hint(tmp_path: Path, monkeyp
     assert listened.keys_file is None
     assert "command=" in listened.entry
     assert not (tmp_path / ".ssh" / "authorized_keys").exists()
+
+
+def test_bridge_key_may_only_forward_loopback(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestComputerKey comp@box"
+
+    listened = listen_side("nanobot computer host bridge --identity laptop", key, forward_loopback=True)
+
+    assert listened.entry is not None
+    assert 'permitlisten="127.0.0.1:*"' in listened.entry
+    assert "no-port-forwarding" not in listened.entry
+    assert 'permitlisten="127.0.0.1:*"' in (tmp_path / ".ssh" / "authorized_keys").read_text()

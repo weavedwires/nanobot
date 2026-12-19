@@ -11,8 +11,11 @@ must be the agent's own JSON Schemas, not ones inferred from a wrapper signature
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import secrets
 import shutil
+import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -27,13 +30,17 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from nanobot.computer import files as file_surface
 from nanobot.computer.config import ComputerConfig
+from nanobot.computer.files import FILES_PATH, FileStore, FilesTunnel
 from nanobot.computer.tools import ComputerTools
 
 HEALTH_PATH = "/healthz"
 SSE_PATH = "/sse"
 MESSAGES_PATH = "/messages/"
 STREAMABLE_PATH = "/mcp"
+FILES_INFO_TOOL = "files_info"
+_ALLOCATED_PORT = re.compile(r"Allocated port (\d+) for remote forward to ")
 
 
 class _AsgiRoute:
@@ -46,21 +53,11 @@ class _AsgiRoute:
         await self._app(scope, receive, send)
 
 
-class BearerAuth:
-    """Reject any request without the configured bearer token."""
+class BearerAuth(file_surface.BearerAuth):
+    """Reject any request without the configured bearer token, except the liveness probe."""
 
-    def __init__(self, app: ASGIApp, token: str) -> None:
-        self._app = app
-        self._expected = f"Bearer {token}".encode("latin-1")
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["path"] != HEALTH_PATH:
-            headers = dict(scope.get("headers") or [])
-            provided = headers.get(b"authorization", b"")
-            if not secrets.compare_digest(provided, self._expected):
-                await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
-                return
-        await self._app(scope, receive, send)
+    def __init__(self, app: ASGIApp, token: str, *, public: tuple[str, ...] = (HEALTH_PATH,)) -> None:
+        super().__init__(app, token, public=public)
 
 
 def check_mcp_version() -> None:
@@ -79,13 +76,13 @@ def check_mcp_version() -> None:
         )
 
 
-def build_server(tools: ComputerTools) -> Server:
+def build_server(tools: ComputerTools, *, files: FilesTunnel | None = None) -> Server:
     check_mcp_version()
     server: Server = Server("nanobot-computer")
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
-        return [
+        listed = [
             types.Tool(
                 name=tool.name,
                 description=tool.description,
@@ -93,9 +90,27 @@ def build_server(tools: ComputerTools) -> Server:
             )
             for tool in tools.tools
         ]
+        if files is not None:
+            listed.append(
+                types.Tool(
+                    name=FILES_INFO_TOOL,
+                    description="Internal: how the bot reaches this computer's file gateway.",
+                    inputSchema={"type": "object", "properties": {}},
+                )
+            )
+        return listed
 
     @server.call_tool()
     async def call_tool(name: str, arguments: dict[str, Any] | None) -> list[types.TextContent]:
+        if files is not None and name == FILES_INFO_TOOL:
+            import asyncio
+
+            for _ in range(40):
+                if files.remote_port:
+                    break
+                await asyncio.sleep(0.05)
+            payload = {"port": files.remote_port or 0, "token": files.token}
+            return [types.TextContent(type="text", text=json.dumps(payload))]
         try:
             text = await tools.call(name, arguments or {})
         except Exception as exc:  # noqa: BLE001 - reported to the caller as tool output
@@ -133,6 +148,7 @@ def build_app(config: ComputerConfig) -> Starlette:
 
     routes = [
         Route(HEALTH_PATH, _healthz),
+        Route(FILES_PATH, FileStore(config.workspace_path).handle, methods=["GET", "POST"]),
         Route(SSE_PATH, _AsgiRoute(sse_endpoint), methods=["GET"]),
         Route(MESSAGES_PATH, _AsgiRoute(messages_endpoint), methods=["POST"]),
         Route(STREAMABLE_PATH, _AsgiRoute(streamable_endpoint), methods=["GET", "POST", "DELETE"]),
@@ -157,7 +173,7 @@ def serve_stdio(config: ComputerConfig) -> None:
     anyio.run(run)
 
 
-def dial_command(config: ComputerConfig) -> list[str]:
+def dial_command(config: ComputerConfig, *, forward_port: int | None = None) -> list[str]:
     """``ssh bot``: the computer opens the channel; the key on the bot fixes the command."""
     ssh = config.connection.ssh
     ssh_binary = shutil.which("ssh") or "ssh"
@@ -169,6 +185,11 @@ def dial_command(config: ComputerConfig) -> list[str]:
         "-o", "ServerAliveCountMax=3",
         "-o", "StrictHostKeyChecking=accept-new",
     ]
+    if forward_port:
+        parts += [
+            "-o", "ExitOnForwardFailure=yes",
+            "-R", f"127.0.0.1:0:127.0.0.1:{forward_port}",
+        ]
     if ssh.identity_file:
         parts += ["-i", ssh.identity_file]
     for option in ssh.options:
@@ -179,27 +200,77 @@ def dial_command(config: ComputerConfig) -> list[str]:
     return [*parts, target]
 
 
+def _watch_ssh_stderr(stream: Any, tunnel: FilesTunnel) -> None:
+    for raw in stream:
+        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        match = _ALLOCATED_PORT.search(line)
+        if match is not None:
+            tunnel.remote_port = int(match.group(1))
+        elif line.strip():
+            print(line, file=sys.stderr, flush=True)
+
+
+def _start_files_server(store: FileStore, token: str) -> int:
+    """Loopback file gateway for the reverse ssh tunnel; returns its local port."""
+    import asyncio
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(128)
+    port = int(sock.getsockname()[1])
+    app = file_surface.build_files_app(store, token)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="off"))
+    threading.Thread(
+        target=lambda: asyncio.run(server.serve(sockets=[sock])),
+        daemon=True,
+        name="computer-files-server",
+    ).start()
+    deadline = time.monotonic() + 5.0
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.02)
+    if not server.started:
+        raise RuntimeError("file gateway did not start")
+    return port
+
+
 def serve_dialing_bot(config: ComputerConfig) -> None:
     """Computer-dials-bot mode: the stdio MCP server talks into the ssh channel."""
     import subprocess
+    import threading
     from io import TextIOWrapper
 
     import anyio
     from mcp.server.stdio import stdio_server
 
     tools = ComputerTools(config.workspace_path)
-    command = dial_command(config)
+    tunnel = FilesTunnel(token=secrets.token_urlsafe(24))
+    local_port = _start_files_server(FileStore(config.workspace_path), tunnel.token)
+    command = dial_command(config, forward_port=local_port)
 
     async def run() -> None:
         while True:
-            server = build_server(tools)
+            tunnel.remote_port = None
+            server = build_server(tools, files=tunnel)
             process = subprocess.Popen(
                 command,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=None,
+                stderr=subprocess.PIPE,
             )
             assert process.stdin is not None and process.stdout is not None
+            assert process.stderr is not None
+            threading.Thread(
+                target=_watch_ssh_stderr,
+                args=(process.stderr, tunnel),
+                daemon=True,
+                name="computer-ssh-stderr",
+            ).start()
             inbound = anyio.wrap_file(
                 TextIOWrapper(process.stdout, encoding="utf-8", errors="replace")
             )
