@@ -214,8 +214,8 @@ def init_ssh_listener(
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
     force: bool = typer.Option(False, "--force", help="overwrite the config"),
 ) -> None:
-    """Daemon mode: this machine keeps an sshd; the bot's key runs the MCP server here."""
-    from nanobot.computer.keys import IdentityError, normalize_public_key
+    """Daemon mode: write the config; the bot dials in and runs the MCP server over ssh."""
+    from nanobot.computer.keys import IdentityError, install_login_key, normalize_public_key
 
     if public_key:
         try:
@@ -230,15 +230,15 @@ def init_ssh_listener(
         _fail(str(exc))
     typer.echo(f"wrote {target}")
     typer.echo(f"work: {cfg.workspace_path}")
-    typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer server --stdio`)")
-    resolved = Path(target).expanduser().resolve()
-    from nanobot.computer.gate import write_gate
-
-    gate = write_gate(resolved, sys.executable)
-    typer.echo(f"gate: {gate} (runs the MCP server; sftp/scp pass through to the file subsystem)")
-    listened = _listen(str(gate), public_key)
-    typer.echo("")
-    _print_listening(listened, "Allow the bot's key in ~/.ssh/authorized_keys (or pass it as the argument):")
+    typer.echo(f"sshd: port {ssh_port} (the bot runs `nanobot computer host serve --stdio` here over ssh)")
+    if public_key:
+        try:
+            keys_file, added = install_login_key(public_key)
+        except (IdentityError, OSError) as exc:
+            _fail(str(exc))
+        typer.echo(f"authorized_keys: {keys_file} ({'added' if added else 'already present'})")
+    else:
+        typer.echo("Allow the bot's key in ~/.ssh/authorized_keys (plain login, no command= needed).")
 
 
 @ssh_init_app.command("key")
@@ -280,6 +280,7 @@ app.add_typer(host_app, name="host")
 @host_app.command("serve")
 def serve(
     config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
+    stdio: bool = typer.Option(False, "--stdio", help="serve MCP over stdin/stdout (the bot dials in over ssh)"),
 ) -> None:
     """Run this machine's side in the foreground."""
     from nanobot.computer.server import serve as serve_config
@@ -288,6 +289,11 @@ def serve(
         loaded = load_config(config)
     except ComputerConfigError as exc:
         _fail(str(exc))
+    if stdio:
+        from nanobot.computer.server import serve_stdio
+
+        serve_stdio(loaded)
+        return
     serve_config(loaded)
 
 
