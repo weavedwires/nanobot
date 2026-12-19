@@ -65,10 +65,16 @@ def authorized_key_hint(
     public_key: str = "ssh-ed25519 AAAA… user@host",
     *,
     forward_loopback: bool = False,
+    open_loopback: bool = False,
 ) -> str:
     """An authorized_keys entry whose key may only run ``command``."""
     escaped = command.replace("\\", "\\\\").replace('"', '\\"')
-    forwarding = 'permitlisten="127.0.0.1:*"' if forward_loopback else "no-port-forwarding"
+    if forward_loopback:
+        forwarding = 'permitlisten="127.0.0.1:*"'
+    elif open_loopback:
+        forwarding = 'permitopen="127.0.0.1:*"'
+    else:
+        forwarding = "no-port-forwarding"
     options = (
         f'command="{escaped}",no-pty,{forwarding},no-agent-forwarding,no-X11-forwarding'
     )
@@ -82,7 +88,7 @@ def server_command(config_path: Path, python: str) -> str:
 
 def force_command_hint(config_path: Path, python: str) -> str:
     """authorized_keys entry that lets the bot's key run only the stdio server."""
-    return authorized_key_hint(server_command(config_path, python))
+    return authorized_key_hint(server_command(config_path, python), open_loopback=True)
 
 
 def bridge_command(identity: str) -> str:
