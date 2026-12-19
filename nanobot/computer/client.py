@@ -134,11 +134,6 @@ class RemoteComputer:
         return conn.type == "ssh" and conn.mode == "connect" and not conn.daemon
 
     @property
-    def ssh_daemon(self) -> bool:
-        conn = self.connection
-        return conn.type == "ssh" and conn.mode == "connect" and bool(conn.daemon)
-
-    @property
     def headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"} if self.token else {}
 
@@ -281,12 +276,7 @@ class RemoteComputer:
         problem = self.validate()
         if problem:
             raise ComputerUnreachableError(problem)
-        if self.ssh_daemon:
-            raise ComputerUnreachableError(
-                f"{self.name}: put/get need a direct ssh, reverse ssh or http(s) connection; "
-                "the daemon key runs only the MCP server"
-            )
-        sftp = self.direct_ssh
+        sftp = self.connection.type == "ssh" and self.connection.mode == "connect"
         try:
             if sftp:
                 await self._scp([str(source), f"{self._ssh_target()}:{destination}"])
@@ -302,12 +292,7 @@ class RemoteComputer:
         problem = self.validate()
         if problem:
             raise ComputerUnreachableError(problem)
-        if self.ssh_daemon:
-            raise ComputerUnreachableError(
-                f"{self.name}: put/get need a direct ssh, reverse ssh or http(s) connection; "
-                "the daemon key runs only the MCP server"
-            )
-        sftp = self.direct_ssh
+        sftp = self.connection.type == "ssh" and self.connection.mode == "connect"
         destination.parent.mkdir(parents=True, exist_ok=True)
         try:
             if sftp:
