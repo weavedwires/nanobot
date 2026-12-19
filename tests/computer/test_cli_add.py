@@ -75,7 +75,9 @@ def test_add_ssh_connect_registers_the_dialing_side(tmp_path: Path, monkeypatch)
     assert Path(identity_file).is_file()
     assert connection.get("daemon") is False
     assert "ssh-ed25519 " in result.output
-    assert "host init ssh key" in result.output
+    assert "authorized_keys" in result.output
+    assert "mkdir -p ~/.ssh" in result.output
+    assert "grep -qxF" in result.output
 
 
 def test_add_ssh_connect_daemon_sets_the_flag(tmp_path: Path, monkeypatch) -> None:
@@ -92,7 +94,7 @@ def test_add_ssh_connect_daemon_sets_the_flag(tmp_path: Path, monkeypatch) -> No
     connection = _machines(config)["laptop"]["connection"]
     assert connection["daemon"] is True
     assert "host init ssh listener" in result.output
-    assert "host init ssh key" not in result.output
+    assert "mkdir -p ~/.ssh" not in result.output
 
 
 def test_add_ssh_connect_gives_each_computer_its_own_key(tmp_path: Path, monkeypatch) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import socket
 import sys
 from pathlib import Path
@@ -465,6 +466,17 @@ def add_http(
                         "url": url, "token": token}, timeout, notify_interval)
 
 
+def _authorize_key_command(public_key: str) -> str:
+    """A shell one-liner for the server user that appends the key to authorized_keys once."""
+    key = shlex.quote(public_key)
+    return (
+        "mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
+        f"(grep -qxF {key} ~/.ssh/authorized_keys 2>/dev/null || "
+        f"printf '%s\\n' {key} >> ~/.ssh/authorized_keys) && "
+        "chmod 600 ~/.ssh/authorized_keys"
+    )
+
+
 @ssh_add_app.command("connect")
 def add_ssh_connect(
     name: str = typer.Argument(..., help="machine name used by change_computer"),
@@ -487,12 +499,11 @@ def add_ssh_connect(
     typer.echo(connection.public)
     typer.echo("")
     if daemon:
-        typer.echo("On the computer (daemon mode, the key runs only the MCP server):")
+        typer.echo("On the computer (daemon mode, the key runs the MCP server):")
         typer.echo(f"  nanobot computer host init ssh listener '{connection.public}'")
     else:
-        typer.echo("On the computer (direct mode, plain ssh login, no nanobot process needed):")
-        typer.echo("  append this key to ~/.ssh/authorized_keys, or run there:")
-        typer.echo(f"  nanobot computer host init ssh key '{connection.public}'")
+        typer.echo("On the computer (direct mode, plain ssh login, no nanobot process):")
+        typer.echo(f"  {_authorize_key_command(connection.public)}")
 
 
 @ssh_add_app.command("listen")
