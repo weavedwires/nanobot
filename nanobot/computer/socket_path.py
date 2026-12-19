@@ -7,17 +7,20 @@ user, derived from the runtime directory rather than configured.
 from __future__ import annotations
 
 import os
-import re
 import tempfile
+import unicodedata
 from pathlib import Path
 
 SOCKET_NAME = "bridge.sock"
-IDENTITY_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def check_identity(identity: str) -> str:
-    """Names a socket and shows up in forced commands: keep it simple."""
-    if not IDENTITY_PATTERN.match(identity):
+    """Computer names: letters/digits of any script plus '.', '_', '-'."""
+    if not identity or not identity[0].isalnum():
+        raise ValueError(f"bad computer name: {identity!r} (letters, digits, '.', '_', '-')")
+    for ch in identity:
+        if ch.isalnum() or ch in "._-" or unicodedata.category(ch).startswith("M"):
+            continue
         raise ValueError(f"bad computer name: {identity!r} (letters, digits, '.', '_', '-')")
     return identity
 
