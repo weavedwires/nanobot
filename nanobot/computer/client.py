@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import shutil
+import socket
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from functools import partial
@@ -137,8 +138,7 @@ class RemoteComputer:
     def headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"} if self.token else {}
 
-    def ssh_command(self) -> list[str]:
-        """``ssh host``: the daemon command is sent by the client; MCP uses stdin/stdout."""
+    def _ssh_options(self) -> list[str]:
         conn = self.connection
         ssh_binary = shutil.which("ssh") or "ssh"
         parts = [
@@ -155,13 +155,11 @@ class RemoteComputer:
             parts += ["-o", option]
         if conn.port:
             parts += ["-p", str(conn.port)]
-        target = f"{conn.user}@{conn.host}" if conn.user else conn.host
-        if conn.daemon:
-            return [
-                *parts, target, "--",
-                "nanobot", "computer", "host", "serve", "--stdio",
-            ]
-        return [*parts, target]
+        return parts
+
+    def ssh_command(self) -> list[str]:
+        """``ssh host``: the peer's forced command serves MCP over stdin/stdout."""
+        return [*self._ssh_options(), self._ssh_target()]
 
     def _ssh_target(self) -> str:
         conn = self.connection
@@ -281,7 +279,11 @@ class RemoteComputer:
         problem = self.validate()
         if problem:
             raise ComputerUnreachableError(problem)
-        sftp = self.connection.type == "ssh" and self.connection.mode == "connect"
+        sftp = (
+            self.connection.type == "ssh"
+            and self.connection.mode == "connect"
+            and not self.connection.daemon
+        )
         try:
             if sftp:
                 await self._scp([str(source), f"{self._ssh_target()}:{destination}"])
@@ -297,7 +299,11 @@ class RemoteComputer:
         problem = self.validate()
         if problem:
             raise ComputerUnreachableError(problem)
-        sftp = self.connection.type == "ssh" and self.connection.mode == "connect"
+        sftp = (
+            self.connection.type == "ssh"
+            and self.connection.mode == "connect"
+            and not self.connection.daemon
+        )
         destination.parent.mkdir(parents=True, exist_ok=True)
         try:
             if sftp:
@@ -326,10 +332,12 @@ class RemoteComputer:
         if code != 0:
             raise ComputerUnreachableError(f"{self.name}: scp failed ({error.strip()[:300]})")
 
-    async def _files_gateway(self) -> tuple[str, dict[str, str]]:
+    @contextlib.asynccontextmanager
+    async def _file_gateway(self) -> AsyncIterator[tuple[str, dict[str, str]]]:
         """(files URL prefix, auth headers) where this computer's files answer the bot."""
         if self.connection.type in {"http", "https"}:
-            return f"{self.base_url}/files", self.headers
+            yield f"{self.base_url}/files", self.headers
+            return
         result = await self._stdio_call(
             partial(_call_tool, tool="files_info", arguments={}),
             max(self.timeout, 10.0),
@@ -343,13 +351,52 @@ class RemoteComputer:
             raise ComputerUnreachableError(f"{self.name}: bad files_info answer: {text[:100]}") from exc
         if port <= 0 or not token:
             raise ComputerUnreachableError(f"{self.name}: file gateway tunnel is not ready")
-        return f"http://127.0.0.1:{port}/files", {"Authorization": f"Bearer {token}"}
+        headers = {"Authorization": f"Bearer {token}"}
+        if self.connection.mode == "listen":
+            yield f"http://127.0.0.1:{port}/files", headers
+            return
+        async with self._local_tunnel(port) as local_port:
+            yield f"http://127.0.0.1:{local_port}/files", headers
+
+    @contextlib.asynccontextmanager
+    async def _local_tunnel(self, remote_port: int) -> AsyncIterator[int]:
+        """``ssh -N -L`` to the computer's loopback file gateway; yields the bot-side port."""
+        last_error = ""
+        for _ in range(3):
+            local_port = _free_port()
+            argv = [
+                *self._ssh_options(),
+                "-N",
+                "-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
+                self._ssh_target(),
+            ]
+            process = await asyncio.create_subprocess_exec(
+                *argv,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            if await _wait_port(process, local_port):
+                try:
+                    yield local_port
+                finally:
+                    with contextlib.suppress(ProcessLookupError):
+                        process.terminate()
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(process.wait(), 5)
+                return
+            stderr = b""
+            if process.stderr is not None:
+                with contextlib.suppress(Exception):
+                    stderr = await asyncio.wait_for(process.stderr.read(), 2)
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            last_error = _decode(stderr).strip()
+        raise ComputerUnreachableError(f"{self.name}: ssh file tunnel failed: {last_error[:200]}")
 
     async def _put_stream(self, source: Path, destination: str) -> int:
         import httpx
 
-        base, headers = await self._files_gateway()
-        url = f"{base}/{_quote_file_path(destination)}"
         size = 0
 
         async def chunks() -> AsyncIterator[bytes]:
@@ -359,25 +406,49 @@ class RemoteComputer:
                     size += len(chunk)
                     yield chunk
 
-        async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(None)) as client:
-            response = await client.post(url, content=chunks())
-            await _check_gateway(response)
+        async with self._file_gateway() as (base, headers):
+            url = f"{base}/{_quote_file_path(destination)}"
+            async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(None)) as client:
+                response = await client.post(url, content=chunks())
+                await _check_gateway(response)
         return size
 
     async def _get_stream(self, source: str, destination: Path) -> int:
         import httpx
 
-        base, headers = await self._files_gateway()
-        url = f"{base}/{_quote_file_path(source)}"
         size = 0
-        async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(None)) as client:
-            async with client.stream("GET", url) as response:
-                await _check_gateway(response)
-                with destination.open("wb") as handle:
-                    async for chunk in response.aiter_bytes(FILE_CHUNK):
-                        handle.write(chunk)
-                        size += len(chunk)
+        async with self._file_gateway() as (base, headers):
+            url = f"{base}/{_quote_file_path(source)}"
+            async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(None)) as client:
+                async with client.stream("GET", url) as response:
+                    await _check_gateway(response)
+                    with destination.open("wb") as handle:
+                        async for chunk in response.aiter_bytes(FILE_CHUNK):
+                            handle.write(chunk)
+                            size += len(chunk)
         return size
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+async def _wait_port(process: Any, port: int) -> bool:
+    for _ in range(100):
+        if process.returncode is not None:
+            return False
+        try:
+            _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        except OSError:
+            await asyncio.sleep(0.05)
+            continue
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+        return True
+    return False
 
 
 async def _check_gateway(response: Any) -> None:

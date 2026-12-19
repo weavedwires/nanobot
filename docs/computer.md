@@ -59,10 +59,12 @@ Computer side:
   - `grep` — `grep -R` with `--exclude-dir`, `-i`, `-F/-E`, context and `-l`/`-c` modes.
 - **put / get** never use base64; files are streamed as raw bytes through the transport:
   - http/https — HTTP `POST`/`GET` on `/files/<path>` with `Authorization: Bearer <token>`;
-  - ssh connect direct and daemon — `scp` (sftp protocol; legacy `-O` fallback) on a new ssh
-    connection with the computer's key;
-  - ssh listen — HTTP streamed to a loopback file gateway on the computer, reached through the
-    `ssh -R` tunnel described below.
+  - ssh connect direct — `scp` (sftp protocol; legacy `-O` fallback) on a new ssh connection with
+    the computer's key;
+  - ssh connect daemon — the computer's loopback file gateway, reached through an
+    `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<port>` tunnel opened by the bot;
+  - ssh listen — the same file gateway on the computer, reached through the `ssh -R` tunnel
+    described below.
 
 ## 1. HTTP
 
@@ -139,31 +141,35 @@ Check and transport:
 
 ## 4. ssh connect, daemon
 
-Roles: the bot dials the computer's sshd and asks it to run the nanobot MCP server; nanobot must be
-installed on the computer (Python environment + `nanobot` CLI, config at the default
+Roles: the bot dials the computer's sshd; the key's forced command runs the nanobot MCP server on
+the computer; nanobot must be installed there (Python environment + config at the default
 `~/.nanobot/computer.json`).
 
 Pairing:
 
 - Computer: `nanobot computer host init ssh listener ['<bot public key>']` writes
-  `~/.nanobot/computer.json` (`connection.type = ssh`, `ssh.mode = listen`, workspace) and, when a
-  key is given, appends it to the user's `authorized_keys` as a plain login key (no `command=`).
+  `~/.nanobot/computer.json` (`connection.type = ssh`, `ssh.mode = listen`, workspace) and pins
+  the bot's key to the MCP server:
+
+  `command="<python> -m nanobot.computer.server --stdio --config <config>",no-pty,permitopen="127.0.0.1:*",no-agent-forwarding,no-X11-forwarding ssh-ed25519 …`
+
 - Bot: `nanobot computer client add ssh connect <name> <user@host[:port]> --daemon` creates the
   dedicated key and stores `daemon: true`; prints `nanobot computer host init ssh listener
   '<public key>'` to run on the computer side.
-- The computer side needs `nanobot` resolvable in the non-interactive ssh `PATH` (e.g.
-  `/usr/local/bin` or a symlink); config must be the default `~/.nanobot/computer.json`, because
-  the command does not pass `--config`.
 
 Transport:
 
-- The bot opens `ssh … -- nanobot computer host serve --stdio` (`host serve --stdio` runs
-  `serve_stdio`, the MCP server over stdin/stdout). The command is chosen by the bot; the key on
-  the server is a normal ssh login key.
+- The bot opens `ssh … <target>` with no remote command; the key's forced command starts the
+  computer's MCP server over stdin/stdout (`python -m nanobot.computer.server --stdio`).
 - `check` initializes an MCP session and lists its tools.
-- Routed tools are MCP calls; the computer's fenced workspace from `computer.json` applies.
-- `put`/`get` use `scp` on a separate ssh connection with the same key (sftp works because the
-  key has no forced command).
+- Routed tools are MCP calls; the computer's workspace from `computer.json` applies.
+- **File transfers** use the same loopback HTTP file gateway as ssh listen: the computer's stdio
+  server starts a file server on `127.0.0.1:<random port>` with an ephemeral bearer token and
+  reports `{port, token}` through the MCP tool `files_info`. The bot opens a second ssh connection
+  with `-N -L 127.0.0.1:<local port>:127.0.0.1:<port>` (allowed by `permitopen="127.0.0.1:*"`),
+  picks a free local port itself (OpenSSH does not allocate port 0 for `-L`) and streams
+  `POST`/`GET /files/<path>` with the bearer token through that tunnel.
+- `put`/`get` do **not** use scp here; `scp`/sftp is reserved for the direct mode.
 
 ## 5. ssh listen (computer dials the bot)
 

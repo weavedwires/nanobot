@@ -162,7 +162,10 @@ def serve_stdio(config: ComputerConfig) -> None:
     from mcp.server.stdio import stdio_server
 
     tools = ComputerTools(config.workspace_path)
-    server = build_server(tools)
+    token = secrets.token_urlsafe(24)
+    local_port = _start_files_server(FileStore(config.workspace_path), token)
+    tunnel = FilesTunnel(token=token, remote_port=local_port)
+    server = build_server(tools, files=tunnel)
 
     async def run() -> None:
         async with stdio_server() as (read_stream, write_stream):

@@ -95,7 +95,10 @@ def _connect_identity(identity: str) -> Any:
     return connection
 
 
-def _listen(command: str, public_key: str | None, *, forward_loopback: bool = False) -> Any:
+def _listen(
+    command: str, public_key: str | None, *, forward_loopback: bool = False,
+    open_loopback: bool = False,
+) -> Any:
     from nanobot.computer.keys import IdentityError, normalize_public_key
     from nanobot.computer.pairing import listen_side
 
@@ -105,7 +108,9 @@ def _listen(command: str, public_key: str | None, *, forward_loopback: bool = Fa
         except IdentityError as exc:
             _fail(str(exc))
     try:
-        return listen_side(command, public_key, forward_loopback=forward_loopback)
+        return listen_side(
+            command, public_key, forward_loopback=forward_loopback, open_loopback=open_loopback,
+        )
     except (IdentityError, OSError) as exc:
         _fail(str(exc))
 
@@ -230,15 +235,15 @@ def init_ssh_listener(
         _fail(str(exc))
     typer.echo(f"wrote {target}")
     typer.echo(f"work: {cfg.workspace_path}")
-    typer.echo(f"sshd: port {ssh_port} (the bot runs `nanobot computer host serve --stdio` here over ssh)")
-    if public_key:
-        try:
-            keys_file, added = install_login_key(public_key)
-        except (IdentityError, OSError) as exc:
-            _fail(str(exc))
-        typer.echo(f"authorized_keys: {keys_file} ({'added' if added else 'already present'})")
-    else:
-        typer.echo("Allow the bot's key in ~/.ssh/authorized_keys (plain login, no command= needed).")
+    typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer server --stdio`)")
+    from nanobot.computer.service import server_command
+
+    resolved = Path(target).expanduser().resolve()
+    listened = _listen(
+        server_command(resolved, sys.executable), public_key, open_loopback=True,
+    )
+    typer.echo("")
+    _print_listening(listened, "Allow the bot's key in ~/.ssh/authorized_keys (or pass it as the argument):")
 
 
 @ssh_init_app.command("key")

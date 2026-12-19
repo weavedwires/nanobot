@@ -82,7 +82,11 @@ def authorized_keys_file() -> Path:
 
 
 def install_authorized_key(
-    command: str, public_key: str, *, forward_loopback: bool = False,
+    command: str,
+    public_key: str,
+    *,
+    forward_loopback: bool = False,
+    open_loopback: bool = False,
 ) -> tuple[Path, bool]:
     """Pin ``command`` to the key in ~/.ssh/authorized_keys; return (path, added)."""
     key = normalize_public_key(public_key)
@@ -95,7 +99,9 @@ def install_authorized_key(
     path.parent.chmod(0o700)
     if existing and not existing.endswith("\n"):
         existing += "\n"
-    entry = authorized_key_hint(command, key, forward_loopback=forward_loopback)
+    entry = authorized_key_hint(
+        command, key, forward_loopback=forward_loopback, open_loopback=open_loopback,
+    )
     path.write_text(existing + entry + "\n", encoding="utf-8")
     path.chmod(0o600)
     return path, True

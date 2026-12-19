@@ -57,14 +57,26 @@ class Listening:
     entry: str
 
 
-def listen_side(command: str, public_key: str | None, *, forward_loopback: bool = False) -> Listening:
+def listen_side(
+    command: str,
+    public_key: str | None,
+    *,
+    forward_loopback: bool = False,
+    open_loopback: bool = False,
+) -> Listening:
     """Pin the peer's key to ``command``; without a key, only the hint comes back."""
     if not public_key or not public_key.strip():
-        hint = authorized_key_hint(command, forward_loopback=forward_loopback)
+        hint = authorized_key_hint(
+            command, forward_loopback=forward_loopback, open_loopback=open_loopback,
+        )
         return Listening(None, False, hint)
     key = normalize_public_key(public_key)
-    keys_file, added = install_authorized_key(command, key, forward_loopback=forward_loopback)
-    entry = authorized_key_hint(command, key, forward_loopback=forward_loopback)
+    keys_file, added = install_authorized_key(
+        command, key, forward_loopback=forward_loopback, open_loopback=open_loopback,
+    )
+    entry = authorized_key_hint(
+        command, key, forward_loopback=forward_loopback, open_loopback=open_loopback,
+    )
     return Listening(keys_file, added, entry)
 
 

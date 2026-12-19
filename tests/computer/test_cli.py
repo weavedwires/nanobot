@@ -150,11 +150,13 @@ def test_init_ssh_listener_pins_a_given_key(tmp_path: Path, monkeypatch) -> None
 
     assert result.exit_code == 0, result.output
     lines = (home / ".ssh" / "authorized_keys").read_text(encoding="utf-8").splitlines()
-    assert lines == [key]
-    assert "command=" not in lines[0]
-    assert not (target.parent / "ssh-gate.sh").exists()
+    assert len(lines) == 1
+    assert lines[0].startswith('command="')
+    assert "-m nanobot.computer.server --stdio --config" in lines[0]
+    assert 'permitopen="127.0.0.1:*"' in lines[0]
+    assert "no-port-forwarding" not in lines[0]
+    assert key in lines[0]
     assert load_config(target).connection.ssh.mode == "listen"
-    assert "host serve --stdio" in result.output
 
 
 def test_init_ssh_listener_rejects_a_broken_key(tmp_path: Path) -> None:
