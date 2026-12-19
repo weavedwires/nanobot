@@ -90,18 +90,12 @@ def test_init_https_rejects_a_missing_certificate(tmp_path: Path) -> None:
     assert result.exit_code == 2
 
 
-def test_init_ssh_listener_needs_no_token(tmp_path: Path) -> None:
-    target = _config(tmp_path)
-
-    result = runner.invoke(
-        app, ["host", "init", "ssh", "listener", "--config", str(target), "--workspace", str(tmp_path)]
-    )
+def test_init_ssh_listener_without_key_prints_hint(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["host", "init", "ssh", "listener"])
 
     assert result.exit_code == 0, result.output
-    config = load_config(target)
-    assert config.connection.type == "ssh"
-    assert config.connection.ssh.mode == "listen"
-    assert config.token == ""
+    assert "authorized_keys" in result.output
+    assert not _config(tmp_path).exists()
 
 
 def test_init_ssh_connect_records_the_bot(tmp_path: Path, monkeypatch) -> None:
@@ -134,33 +128,21 @@ def test_init_ssh_listener_pins_a_given_key(tmp_path: Path, monkeypatch) -> None
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    target = _config(tmp_path)
     key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestBotKey bot@laptop"
 
-    result = runner.invoke(
-        app,
-        ["host", "init", "ssh", "listener", key, "--config", str(target),
-         "--workspace", str(tmp_path)],
-    )
+    result = runner.invoke(app, ["host", "init", "ssh", "listener", key])
 
     assert result.exit_code == 0, result.output
     lines = (home / ".ssh" / "authorized_keys").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 1
-    assert lines[0].startswith('command="')
-    assert "-m nanobot.computer.server --stdio --config" in lines[0]
-    assert key in lines[0]
-    assert "no-pty" in lines[0]
+    assert lines == [key]
+    assert "command=" not in lines[0]
+    assert "No nanobot process" in result.output
 
 
 def test_init_ssh_listener_rejects_a_broken_key(tmp_path: Path) -> None:
-    result = runner.invoke(
-        app,
-        ["host", "init", "ssh", "listener", "not-a-key", "--config", str(_config(tmp_path)),
-         "--workspace", str(tmp_path)],
-    )
+    result = runner.invoke(app, ["host", "init", "ssh", "listener", "not-a-key"])
 
     assert result.exit_code == 2
-    assert not _config(tmp_path).exists()
 
 
 def test_init_ssh_connect_requires_the_bot(tmp_path: Path) -> None:

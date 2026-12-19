@@ -207,34 +207,22 @@ def init_https(
 
 @ssh_init_app.command("listener")
 def init_ssh_listener(
-    public_key: str = typer.Argument(None, help="public key of the bot to pin in authorized_keys"),
-    workspace: str = typer.Option(None, "--workspace", help="working directory for relative paths"),
-    ssh_port: int = typer.Option(22, "--ssh-port", help="port of this machine's sshd"),
-    config: Path = typer.Option(None, "--config", help=f"path to {CONFIG_FILENAME}"),
-    force: bool = typer.Option(False, "--force", help="overwrite the config"),
+    public_key: str = typer.Argument(None, help="public key of the bot to authorize"),
 ) -> None:
-    """This machine keeps an sshd; the bot dials in and runs the MCP server here."""
-    from nanobot.computer.keys import IdentityError, normalize_public_key
-    from nanobot.computer.service import server_command
+    """This machine keeps an sshd; the bot dials in and runs every tool from its side."""
+    from nanobot.computer.keys import IdentityError, install_login_key, normalize_public_key
 
-    if public_key:
-        try:
-            public_key = normalize_public_key(public_key)
-        except IdentityError as exc:
-            _fail(str(exc))
+    if not public_key:
+        typer.echo("Append the bot's public key to ~/.ssh/authorized_keys (plain login, no command=):")
+        typer.echo("  <the ssh-ed25519 line printed by `nanobot computer client add ssh connect`>")
+        return
     try:
-        target, cfg = init_config(
-            config, workspace=workspace, connection_type="ssh", force=force, ssh_mode="listen",
-        )
-    except ComputerConfigError as exc:
+        public_key = normalize_public_key(public_key)
+        keys_file, added = install_login_key(public_key)
+    except (IdentityError, OSError) as exc:
         _fail(str(exc))
-    typer.echo(f"wrote {target}")
-    typer.echo(f"work: {cfg.workspace_path}")
-    typer.echo(f"sshd: port {ssh_port} (system sshd; the bot's key runs `nanobot computer serve --stdio`)")
-    resolved = Path(target).expanduser().resolve()
-    listened = _listen(server_command(resolved, sys.executable), public_key)
-    typer.echo("")
-    _print_listening(listened, "Allow the bot's key in ~/.ssh/authorized_keys (or pass it as the argument):")
+    typer.echo(f"authorized_keys: {keys_file} ({'added' if added else 'already present'})")
+    typer.echo("No nanobot process is needed here: the bot runs exec, files and put/get over ssh.")
 
 
 @ssh_init_app.command("connect")
@@ -458,8 +446,9 @@ def add_ssh_connect(
     typer.echo("Public key of the bot for this computer:")
     typer.echo(connection.public)
     typer.echo("")
-    typer.echo("On the computer:")
-    typer.echo(f"nanobot computer host init ssh listener '{connection.public}'")
+    typer.echo("On the computer (plain ssh login, no nanobot process needed):")
+    typer.echo("  append this key to ~/.ssh/authorized_keys, or run there:")
+    typer.echo(f"  nanobot computer host init ssh listener '{connection.public}'")
 
 
 @ssh_add_app.command("listen")
