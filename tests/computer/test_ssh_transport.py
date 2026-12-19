@@ -84,6 +84,29 @@ def test_ssh_transport_checks_and_runs_tools(tmp_path: Path, monkeypatch) -> Non
     assert str(work.resolve()) in asyncio.run(scenario())
 
 
+def test_ssh_transport_recovers_when_the_session_task_dies(tmp_path: Path, monkeypatch) -> None:
+    target, work = _target(tmp_path, monkeypatch)
+
+    async def scenario() -> str:
+        try:
+            await target.check()
+            worker = target._worker  # noqa: SLF001
+            assert worker is not None and worker.alive
+            task = worker._task  # noqa: SLF001
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            assert not worker.alive
+            await target.check()
+            return await target.call("exec", {"command": "pwd"})
+        finally:
+            await target.close()
+
+    assert str(work.resolve()) in asyncio.run(scenario())
+
+
 def test_ssh_transport_reuses_one_session(tmp_path: Path, monkeypatch) -> None:
     target, _ = _target(tmp_path, monkeypatch)
 
