@@ -60,11 +60,17 @@ def _systemctl(*args: str, check: bool = True) -> subprocess.CompletedProcess[st
     return result
 
 
-def authorized_key_hint(command: str, public_key: str = "ssh-ed25519 AAAA… user@host") -> str:
+def authorized_key_hint(
+    command: str,
+    public_key: str = "ssh-ed25519 AAAA… user@host",
+    *,
+    forward_loopback: bool = False,
+) -> str:
     """An authorized_keys entry whose key may only run ``command``."""
     escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+    forwarding = 'permitlisten="127.0.0.1:*"' if forward_loopback else "no-port-forwarding"
     options = (
-        f'command="{escaped}",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding'
+        f'command="{escaped}",no-pty,{forwarding},no-agent-forwarding,no-X11-forwarding'
     )
     return f"{options} {public_key}"
 
@@ -86,8 +92,8 @@ def bridge_command(identity: str) -> str:
 
 
 def bridge_command_hint(identity: str) -> str:
-    """authorized_keys entry for the key a computer dials the bot with: only its bridge."""
-    return authorized_key_hint(bridge_command(identity))
+    """authorized_keys entry for the key a computer dials the bot with: its bridge."""
+    return authorized_key_hint(bridge_command(identity), forward_loopback=True)
 
 
 def install(*, config_path: Path, python: str | None = None, name: str = UNIT_NAME,

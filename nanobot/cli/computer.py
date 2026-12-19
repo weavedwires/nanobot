@@ -94,7 +94,7 @@ def _connect_identity(identity: str) -> Any:
     return connection
 
 
-def _listen(command: str, public_key: str | None) -> Any:
+def _listen(command: str, public_key: str | None, *, forward_loopback: bool = False) -> Any:
     from nanobot.computer.keys import IdentityError, normalize_public_key
     from nanobot.computer.pairing import listen_side
 
@@ -104,7 +104,7 @@ def _listen(command: str, public_key: str | None) -> Any:
         except IdentityError as exc:
             _fail(str(exc))
     try:
-        return listen_side(command, public_key)
+        return listen_side(command, public_key, forward_loopback=forward_loopback)
     except (IdentityError, OSError) as exc:
         _fail(str(exc))
 
@@ -485,7 +485,7 @@ def add_ssh_listen(
         except IdentityError as exc:
             _fail(str(exc))
     _add(name, config, {"type": "ssh", "mode": "listen"}, timeout, notify_interval)
-    listened = _listen(bridge_command(name), public_key)
+    listened = _listen(bridge_command(name), public_key, forward_loopback=True)
     _print_listening(listened, "Allow the computer's key in ~/.ssh/authorized_keys:")
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
 from typing import Any
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
@@ -179,3 +181,137 @@ def apply_computer_routing(ctx: ToolContext, registry: ToolRegistry) -> None:
         if tool is None or isinstance(tool, ComputerRoutedTool):
             continue
         registry.register(ComputerRoutedTool(tool, machines, watcher=watcher))
+    workspace = Path(ctx.workspace)
+    if registry.get("put") is None:
+        registry.register(PutTool(machines, workspace, watcher=watcher))
+    if registry.get("get") is None:
+        registry.register(GetTool(machines, workspace, watcher=watcher))
+
+
+def _local_path(workspace: Path, raw: str) -> Path:
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else workspace / path
+
+
+class _FileTransferTool(Tool):
+    """Shared state for put/get: active computer lookup and offline bookkeeping."""
+
+    _plugin_discoverable = False
+
+    def __init__(self, registry: ComputerRegistry, workspace: Path, *, watcher: Any = None) -> None:
+        self._registry = registry
+        self._workspace = Path(workspace).expanduser().resolve()
+        self._watcher = watcher
+
+    def _unreachable(
+        self, ctx: Any, session_key: str | None, target: Any, exc: Exception
+    ) -> ToolResult:
+        state.clear(session_key)
+        if self._watcher is not None and ctx is not None:
+            self._watcher.watch(
+                target,
+                channel=ctx.channel,
+                chat_id=ctx.chat_id,
+                session_key=session_key,
+                interval=target.notify_interval,
+            )
+        return ToolResult(
+            f"[computer changed to {LOCAL}: {exc}. The call did not run. You may retry, "
+            "or the user has to bring the machine back online.]"
+        )
+
+
+@tool_parameters(
+    {
+        "type": "object",
+        "properties": {
+            "source": {"type": "string", "description": "Local path on this machine."},
+            "destination": {
+                "type": "string",
+                "description": "Path on the current computer (relative to its workspace, or absolute).",
+            },
+        },
+        "required": ["source", "destination"],
+    }
+)
+class PutTool(_FileTransferTool):
+    @property
+    def name(self) -> str:
+        return "put"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Upload a file from this machine to the current computer. source is the local path; "
+            "destination is on the computer (its workspace-relative path or an absolute path). "
+            "With the active computer local both sides are resolved against this workspace."
+        )
+
+    async def execute(self, source: str = "", destination: str = "", **_: Any) -> Any:
+        ctx = current_request_context()
+        session_key = ctx.session_key if ctx else None
+        active = state.active(session_key)
+        local = _local_path(self._workspace, source)
+        if not local.is_file():
+            return ToolResult.error(f"put: not a file: {local}")
+        target = self._registry.get(active) if active != LOCAL else None
+        if target is None:
+            if active != LOCAL:
+                state.clear(session_key)
+            destination_path = _local_path(self._workspace, destination)
+            destination_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(local, destination_path)
+            return ToolResult(f"put: {destination_path.stat().st_size} bytes -> {destination_path}")
+        try:
+            size = await target.put_file(local, destination)
+        except ComputerUnreachableError as exc:
+            return self._unreachable(ctx, session_key, target, exc)
+        return ToolResult(f"put: {size} bytes -> {active}:{destination}")
+
+
+@tool_parameters(
+    {
+        "type": "object",
+        "properties": {
+            "source": {
+                "type": "string",
+                "description": "Path on the current computer (relative to its workspace, or absolute).",
+            },
+            "destination": {"type": "string", "description": "Local path on this machine."},
+        },
+        "required": ["source", "destination"],
+    }
+)
+class GetTool(_FileTransferTool):
+    @property
+    def name(self) -> str:
+        return "get"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Download a file from the current computer to this machine. source is on the computer "
+            "(its workspace-relative path or an absolute path); destination is the local path. "
+            "With the active computer local both sides are resolved against this workspace."
+        )
+
+    async def execute(self, source: str = "", destination: str = "", **_: Any) -> Any:
+        ctx = current_request_context()
+        session_key = ctx.session_key if ctx else None
+        active = state.active(session_key)
+        local = _local_path(self._workspace, destination)
+        target = self._registry.get(active) if active != LOCAL else None
+        if target is None:
+            if active != LOCAL:
+                state.clear(session_key)
+            local_source = _local_path(self._workspace, source)
+            if not local_source.is_file():
+                return ToolResult.error(f"get: not a file: {local_source}")
+            local.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(local_source, local)
+            return ToolResult(f"get: {local.stat().st_size} bytes -> {local}")
+        try:
+            size = await target.get_file(source, local)
+        except ComputerUnreachableError as exc:
+            return self._unreachable(ctx, session_key, target, exc)
+        return ToolResult(f"get: {size} bytes -> {local}")
