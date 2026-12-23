@@ -22,6 +22,7 @@ _TOOL_FORMATS: dict[str, tuple[list[str], str, bool, bool]] = {
     "x_search":   (["query"],                        'search X "{}"', False, False),
     "web_fetch":  (["url"],                            "fetch {}",    True,  False),
     "list_dir":   (["path"],                           "ls {}",       True,  False),
+    "change_computer": (["computer"],                  'change_computer("{}")', False, False),
 }
 
 _PATH_IN_CMD_RE = re.compile(

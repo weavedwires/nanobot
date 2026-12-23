@@ -46,6 +46,10 @@ class TestToolHintKnownTools:
         result = _hint([_tc("grep", {"pattern": "TODO|FIXME", "path": "src"})])
         assert result == 'grep "TODO|FIXME"'
 
+    def test_change_computer_names_the_target(self):
+        result = _hint([_tc("change_computer", {"computer": "nout-dani"})])
+        assert result == 'change_computer("nout-dani")'
+
     def test_exec_shows_command(self):
         result = _hint([_tc("exec", {"command": "npm install typescript"})])
         assert result == "$ npm install typescript"

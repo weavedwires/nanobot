@@ -20,6 +20,7 @@ interface ToolField {
     | "name"
     | "channel"
     | "chat_id"
+    | "computer"
     | "session_id"
     | "ui_summary";
   value: string;
@@ -189,6 +190,7 @@ function safeFields(args: unknown): ToolField[] {
     "name",
     "channel",
     "chat_id",
+    "computer",
     "session_id",
     "ui_summary",
   ] as const) {
@@ -286,6 +288,8 @@ function activityLabel(
     case "screenshot":
     case "capture_screenshot":
       return activityStatus(t, status, "capturingScreenshot", "capturedScreenshot", "captureScreenshotFailed");
+    case "change_computer":
+      return activityStatus(t, status, "switchingComputer", "switchedComputer", "switchComputerFailed");
     default: {
       const humanName = humanizeToolName(name);
       return statusCopy(
@@ -335,6 +339,8 @@ function activityDetail(items: GenericToolRunItem[], family: ToolFamily, name: s
     case "screenshot":
     case "capture_screenshot":
       return "";
+    case "change_computer":
+      return safeText(fieldValue(trace, "computer"));
     default:
       return "";
   }

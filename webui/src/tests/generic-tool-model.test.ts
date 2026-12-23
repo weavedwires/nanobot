@@ -57,6 +57,7 @@ describe("generic tool activity semantics", () => {
     ['list_exec_sessions({})', "Checked running commands", ""],
     ['screenshot({"path":"artifacts/home.png"})', "Captured screenshot", ""],
     ['third_party_sync({"token":"secret","payload":"private payload"})', "Completed Third party sync", ""],
+    ['change_computer({"computer":"nout-dani"})', "Switched computer", "nout-dani"],
   ])("describes %s without exposing implementation syntax", (line, label, detail) => {
     const presentation = describeRun(line);
     expect(presentation.label).toBe(label);
