@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -88,6 +89,7 @@ class GatewayServiceInstaller:
             description=f"Nanobot Gateway ({options.name})",
             command=command,
             working_directory=_working_directory_text(options.start),
+            path=_service_path(options.python_executable),
         )
         commands: list[tuple[str, ...]] = [("systemctl", "--user", "daemon-reload")]
         if options.enable:
@@ -140,6 +142,7 @@ class GatewayServiceInstaller:
             "Label": label,
             "ProgramArguments": build_gateway_command(options.python_executable, options.start),
             "WorkingDirectory": _working_directory_text(options.start),
+            "EnvironmentVariables": {"PATH": _service_path(options.python_executable)},
             "RunAtLoad": bool(options.enable),
             "KeepAlive": {"SuccessfulExit": False},
             "StandardOutPath": str(stdout_path),
@@ -249,11 +252,24 @@ def _launchd_domain() -> str:
     return f"gui/{getuid()}"
 
 
+def _service_path(python_executable: str) -> str:
+    """PATH for the installed service: the nanobot launcher directory, then the caller's PATH."""
+    binary = shutil.which("nanobot")
+    launcher = Path(binary).parent if binary else Path(python_executable).parent
+    parts = [
+        str(launcher),
+        *os.environ.get("PATH", "").split(os.pathsep),
+        *os.defpath.split(os.pathsep),
+    ]
+    return os.pathsep.join(dict.fromkeys(part for part in parts if part))
+
+
 def _systemd_unit_content(
     *,
     description: str,
     command: list[str],
     working_directory: str,
+    path: str,
 ) -> str:
     quoted_command = " ".join(_systemd_quote(part) for part in command)
     return "\n".join(
@@ -271,6 +287,7 @@ def _systemd_unit_content(
             "SuccessExitStatus=SIGTERM",
             "RestartSec=10",
             "Environment=PYTHONUNBUFFERED=1",
+            f"Environment={_systemd_quote(f'PATH={path}')}",
             "NoNewPrivileges=yes",
             "",
             "[Install]",
