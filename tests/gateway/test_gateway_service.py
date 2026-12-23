@@ -214,3 +214,49 @@ def test_auto_manager_rejects_windows_services(tmp_path):
 
     assert result.ok is False
     assert result.message == "unsupported_service_manager:windows"
+
+
+def test_systemd_install_puts_nanobot_first_in_service_path(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "nanobot"
+    fake.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}/usr/bin")
+    installer = GatewayServiceInstaller(platform_name="Linux", home=tmp_path)
+
+    result = installer.install(
+        GatewayServiceOptions(
+            start=GatewayStartOptions(port=18790),
+            python_executable="/venv/bin/python",
+        ),
+        dry_run=True,
+    )
+
+    assert result.content is not None
+    line = next(line for line in result.content.splitlines() if line.startswith("Environment=") and "PATH=" in line)
+    value = line.split("PATH=", 1)[1].strip('"')
+    assert value.split(os.pathsep)[0] == str(bindir)
+    assert "/usr/bin" in value.split(os.pathsep)
+
+
+def test_launchd_install_sets_service_path(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "nanobot"
+    fake.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}/usr/bin")
+    installer = GatewayServiceInstaller(platform_name="Darwin", home=tmp_path)
+
+    result = installer.install(
+        GatewayServiceOptions(
+            start=GatewayStartOptions(port=18791),
+            python_executable="/opt/homebrew/bin/python3",
+        ),
+        dry_run=True,
+    )
+
+    assert result.content is not None
+    payload = plistlib.loads(result.content.encode("utf-8"))
+    assert payload["EnvironmentVariables"]["PATH"].split(os.pathsep)[0] == str(bindir)
