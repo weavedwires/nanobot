@@ -41,6 +41,10 @@ To move a scheduled task to a different chat:
 
 Future runs will use the new chat's history and reply there. Previous messages stay in the original chat. Note that members of the new chat will see future results, and moving a task does not isolate workspace files or shared memory.
 
+### Session context for scheduled runs
+
+A scheduled run normally continues its chat session and carries the existing history. Set `beforeRun` per task when it should not: `nothing` (default) keeps the session as is, `compact` compresses its history into a summary first, and `new` clears the session and runs on an empty context. `journal` (default `true`) controls whether history moved or compressed by `beforeRun` is written to the Dream journal; set it to `false` to discard that history instead. `new` in a shared chat wipes the conversation for everyone, and both `compact` and `new` break prompt-cache reuse.
+
 ## Local Triggers
 
 Local triggers let a shell script, CI job, or external webhook wake nanobot inside a specific chat.

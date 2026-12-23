@@ -1632,8 +1632,8 @@ Configure transcription under the top-level `transcription` section:
     "provider": "groq",
     "model": null,
     "language": null,
-    "maxDurationSec": 120,
-    "maxUploadMb": 25
+    "maxDurationSec": 0,
+    "maxUploadMb": 0
   }
 }
 ```
@@ -1646,8 +1646,8 @@ Configure transcription under the top-level `transcription` section:
 | `provider` | `"groq"` | Transcription backend: `"groq"`, `"openai"`, `"openrouter"`, `"xiaomi_mimo"`, `"stepfun"`, `"assemblyai"`, or `"siliconflow"`. |
 | `model` | provider default | Optional transcription model override. Defaults to `whisper-large-v3` for Groq, `whisper-1` for OpenAI, `openai/whisper-1` for OpenRouter, `mimo-v2.5-asr` for Xiaomi MiMo ASR, `stepaudio-2.5-asr` for StepFun ASR, `universal-3-pro,universal-2` for AssemblyAI, and `FunAudioLLM/SenseVoiceSmall` for SiliconFlow. OpenRouter accepts only speech-to-text models on its transcription endpoint, such as `nvidia/parakeet-tdt-0.6b-v3`, `openai/whisper-1`, or `openai/gpt-4o-transcribe`; chat LLMs are rejected there. AssemblyAI accepts a comma-separated model fallback list. |
 | `language` | `null` | Optional ISO-639 language hint, e.g. `"en"`, `"zh"`, `"ko"`, or `"ja"`. |
-| `maxDurationSec` | `120` | Maximum WebUI recording duration. |
-| `maxUploadMb` | `25` | Maximum WebUI audio upload size. |
+| `maxDurationSec` | `0` | Maximum WebUI recording duration. `0` applies no limit. |
+| `maxUploadMb` | `0` | Maximum WebUI audio upload size in MiB. `0` applies no limit. |
 
 Provider and language resolution is intentionally ordered for backwards compatibility:
 

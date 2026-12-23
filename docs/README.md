@@ -34,6 +34,7 @@ Once nanobot replies, you can ask it directly in chat to help configure your nex
 | Goal | Guide |
 |---|---|
 | Learn the browser workbench | [WebUI](./webui.md) |
+| Control another machine over http, https or ssh | [Computer](./computer.md) |
 | Connect Telegram, Discord, Slack, Feishu, WeChat, Email, or another chat app | [Chat Apps](./chat-apps.md) |
 | Set up a hosted, OAuth, company, or local model | [Provider Cookbook](./provider-cookbook.md) |
 | Add model fallbacks | [Configure Model Fallback](./guides/configure-model-fallback.md) |
@@ -90,4 +91,4 @@ You do not need these pages to install or use nanobot.
 | Change update APIs or execution | [Update protocol](./update-protocol.md) |
 | Prepare and publish a release | [Release checklist](./releasing.md) |
 
-If a command or screen no longer matches these docs, please [open an issue](https://github.com/HKUDS/nanobot/issues) with your nanobot version, operating system, and the page that needs updating.
+If a command or screen no longer matches these docs, please [open an issue](https://github.com/weavedwires/nanobot/issues) with your nanobot version, operating system, and the page that needs updating.

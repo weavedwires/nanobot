@@ -35,6 +35,9 @@
 
 # nanobot
 
+> [!NOTE]
+> This repository is a public fork of [HKUDS/nanobot](https://github.com/HKUDS/nanobot) maintained by [weavedwires](https://github.com/weavedwires); upstream content is MIT-licensed. It carries local patches on top of upstream — see the commit log and [docs/computer.md](./docs/computer.md). Packaged releases and the installer below come from upstream, not from this fork; run this fork by installing from source (see below). Configuration and release documentation still describe upstream nanobot except where noted.
+
 🐈 **nanobot** is a lightweight, open-source, self-hosted personal AI agent written in Python. Chat with it from your browser, terminal, or favorite chat app to work with files, remember preferences, use tools, and run scheduled tasks—powered by any supported cloud or local AI model.
 
 ## 💡 Why nanobot
@@ -115,10 +118,10 @@ python -m pip install nanobot-ai
 nanobot webui
 ```
 
-**From source (latest `main`, requires Git)**
+**From source (latest `main` of this fork, requires Git)**
 
 ```bash
-git clone https://github.com/HKUDS/nanobot.git
+git clone https://github.com/weavedwires/nanobot.git
 cd nanobot
 python3 -m venv .venv
 source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
@@ -305,7 +308,7 @@ Browse the [documentation index](./docs/README.md) (or [nanobot.wiki](https://na
 
 ## 🤝 Contribute
 
-Everyone is welcome to [open an issue](https://github.com/HKUDS/nanobot/issues) with a bug, reproduction, use case, or suggestion. Discuss the problem first; pull requests are currently limited to repository collaborators. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the contribution process and recognition.
+Everyone is welcome to [open an issue](https://github.com/weavedwires/nanobot/issues) with a bug, reproduction, use case, or suggestion. Discuss the problem first; pull requests are currently limited to repository collaborators. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the contribution process and recognition.
 
 ## Maintainers
 
