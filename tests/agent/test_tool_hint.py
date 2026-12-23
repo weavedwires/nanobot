@@ -38,6 +38,7 @@ class TestToolHintKnownTools:
         assert _hint([_tc("web_search", {"query": "Claude 4 vs GPT-4"})]) == 'search "Claude 4 vs GPT-4"'
         assert _hint([_tc("web_fetch", {"url": "https://example.com/page"})]) == "fetch https://example.com/page"
         assert _hint([_tc("list_dir", {"path": "/tmp"})]) == "ls /tmp"
+        assert _hint([_tc("change_computer", {"computer": "nout-dani"})]) == 'change_computer("nout-dani")'
 
     def test_exec_command_and_path_abbreviation_hints(self):
         assert _hint([_tc("exec", {"command": "npm install typescript"})]) == "$ npm install typescript"

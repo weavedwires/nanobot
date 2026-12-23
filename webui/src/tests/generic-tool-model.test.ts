@@ -67,6 +67,7 @@ describe("generic tool activity semantics", () => {
       ['call_tool({"name":"custom_report","arguments":{"secret":"private payload"}})', "Custom report", ""],
       ['call_tool({})', "Called tool", ""],
       ['screenshot({"path":"artifacts/home.png"})', "Captured screen", ""],
+      ['change_computer({"computer":"nout-dani"})', "Switched computer", "nout-dani"],
       ['third_party_sync({"token":"secret","payload":"private payload"})', "Third party sync", ""],
     ] as const;
 
